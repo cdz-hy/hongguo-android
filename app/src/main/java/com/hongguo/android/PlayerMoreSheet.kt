@@ -175,7 +175,7 @@ private fun MoreMainView(
     onDismiss: () -> Unit,
 ) {
     val summary = buildString {
-        append(if (state.offlinePlayback) "离线播放" else moreQualityShortLabel(state.playbackQuality))
+        append(moreQualityShortLabel(state.playbackQuality))
         append(" · ")
         append(playbackSpeedLabel(state.playbackSpeed))
         if (state.sleepTimer.isActive) append(" · 定时")
@@ -264,7 +264,7 @@ private fun MoreMainView(
                 onClick = onToggleAutoPlayNext,
             )
         }
-        if (onOpenDownload != null && !state.offlinePlayback) {
+        if (onOpenDownload != null) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -297,7 +297,7 @@ private fun MoreMainView(
     }
 
     // Quality grouped card
-    if (!state.offlinePlayback) Column(
+    Column(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))

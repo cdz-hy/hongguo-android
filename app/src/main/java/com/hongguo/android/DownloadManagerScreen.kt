@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,6 +45,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -102,9 +104,14 @@ private fun OfflineCacheContent(
             return@Column
         }
         StorageSummaryCard(state, onSettings = model::openDownloadSettings)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ManagerTab("正在缓存 (${state.queueTasks.size})", tab == 0, "downloads_tab_queue") { tab = 0 }
-            ManagerTab("已缓存 (${state.completedSeriesCount} 部)", tab == 1, "downloads_tab_done") { tab = 1 }
+        Surface(
+            shape = CircleShape, color = Cream,
+            modifier = Modifier.fillMaxWidth().clip(CircleShape),
+        ) {
+            Row(Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                ManagerTab("正在缓存 (${state.queueTasks.size})", tab == 0, "downloads_tab_queue", Modifier.weight(1f)) { tab = 0 }
+                ManagerTab("已缓存 (${state.completedSeriesCount} 部)", tab == 1, "downloads_tab_done", Modifier.weight(1f)) { tab = 1 }
+            }
         }
         if (tab == 0) QueueList(state, downloads, bottomPadding)
         else CachedList(state, downloads, bottomPadding) { openedSeries = it }
@@ -113,37 +120,71 @@ private fun OfflineCacheContent(
 
 @Composable
 private fun StorageSummaryCard(state: DownloadUiState, onSettings: () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(22.dp)
     Surface(color = CardSurface, shape = shape, modifier = Modifier.fillMaxWidth().border(1.dp, Line, shape)) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    "已缓存 ${state.completedEpisodeCount} 集 · ${CacheStorage.formatBytes(state.totalOfflineBytes)}",
-                    color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("离线缓存占用", color = Muted, fontSize = 12.sp)
+                    Text(
+                        CacheStorage.formatBytes(state.totalOfflineBytes),
+                        color = Ink, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+                IconButton(onClick = onSettings, modifier = Modifier.testTag("downloads_settings")) {
+                    Icon(AppIcons.Settings, contentDescription = "下载设置", tint = Ink, modifier = Modifier.size(20.dp))
+                }
+            }
+            // Totals stay on one line so the card keeps the same height while a queue runs.
+            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                SummaryStat("已缓存", "${state.completedEpisodeCount} 集")
+                SummaryStat("进行中", "${state.activeCount + state.queuedCount}")
+                SummaryStat("剧集", "${state.completedSeriesCount} 部")
+            }
+            if (state.activeCount + state.queuedCount > 0) {
+                LinearProgressIndicator(
+                    progress = { state.overallProgress }, color = Orange, trackColor = Cream,
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
                 )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(AppIcons.Folder, contentDescription = null, tint = Muted, modifier = Modifier.size(14.dp))
                 Text(
                     "${state.storageSummary.displayPath} · 剩余 ${CacheStorage.formatBytes(state.storageSummary.availableBytes)}",
                     color = Muted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
-                if (state.migrating) Text("正在迁移 ${state.migrationDone}/${state.migrationTotal}", color = StatusBlue, fontSize = 11.sp)
-                if (!state.isConnected) Text("当前无网络，仅可观看已缓存内容", color = StatusWarn, fontSize = 11.sp)
             }
-            Surface(shape = CircleShape, color = Cream, modifier = Modifier.clip(CircleShape).clickable(onClick = onSettings).testTag("downloads_settings")) {
-                Text("下载设置", color = Ink, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
-            }
+            if (state.migrating) Text("正在迁移 ${state.migrationDone}/${state.migrationTotal}", color = StatusBlue, fontSize = 11.sp)
+            if (!state.isConnected) Text("当前无网络，仅可观看已缓存内容", color = StatusWarn, fontSize = 11.sp)
         }
     }
 }
 
 @Composable
-private fun ManagerTab(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
+private fun SummaryStat(label: String, value: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Text(value, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = Muted, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun ManagerTab(
+    label: String,
+    selected: Boolean,
+    tag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     Surface(
-        shape = CircleShape, color = if (selected) Orange else Cream,
-        modifier = Modifier.clip(CircleShape).testTag(tag).clickable(onClick = onClick),
+        shape = CircleShape, color = if (selected) CardSurface else Color.Transparent,
+        modifier = modifier.clip(CircleShape).testTag(tag).clickable(onClick = onClick),
     ) {
         Text(
-            label, color = if (selected) OnOrange else Muted, fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            label, color = if (selected) Ink else Muted, fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(vertical = 8.dp),
         )
     }
 }
