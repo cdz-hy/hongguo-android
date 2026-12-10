@@ -43,6 +43,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hongguo.download.DownloadUiState
+import com.hongguo.download.DownloadViewModel
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -106,17 +110,22 @@ internal fun MyScreen(
             onOpenAccountSection = onOpenAccountSection,
         )
     }
+    val downloadModel: DownloadViewModel = viewModel()
+    val downloadState by downloadModel.state.collectAsStateWithLifecycle()
     val bento: @Composable () -> Unit = {
-        MyBentoSection(
-            latest = state.history.firstOrNull(),
-            favoriteCount = state.chaseFavorites.size,
-            historyCount = state.history.size,
-            onContinue = { entry ->
-                if (entry != null) model.openLibrary(entry) else model.selectTab(AppTab.HOME)
-            },
-            onFavorites = openLocalFavorites,
-            onHistory = model::openPlayHistory,
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            MyBentoSection(
+                latest = state.history.firstOrNull(),
+                favoriteCount = state.chaseFavorites.size,
+                historyCount = state.history.size,
+                onContinue = { entry ->
+                    if (entry != null) model.openLibrary(entry) else model.selectTab(AppTab.HOME)
+                },
+                onFavorites = openLocalFavorites,
+                onHistory = model::openPlayHistory,
+            )
+            OfflineCacheShortcutCard(downloadState, onClick = model::openDownloads)
+        }
     }
     val menu: @Composable (Modifier) -> Unit = { menuModifier ->
         MyMainMenuCard(
@@ -350,6 +359,40 @@ private fun MyBentoSection(
                 )
             }
         }
+    }
+}
+
+/** 我的 › 离线缓存 shortcut: totals when idle, live progress while episodes are downloading. */
+@Composable
+private fun OfflineCacheShortcutCard(state: DownloadUiState, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(20.dp)
+    val busy = state.activeCount + state.queuedCount
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(CardSurface).border(1.dp, Line, shape)
+            .testTag("my_offline_cache")
+            .clickable(role = Role.Button, onClickLabel = "打开离线缓存", onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(AppIcons.Download, null, tint = AccentInk, modifier = Modifier.size(24.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("离线缓存", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(
+                if (state.completedEpisodeCount == 0) "暂无缓存，缓存后无网络也能看"
+                else "${state.completedSeriesCount} 部 · ${state.completedEpisodeCount} 集 · ${CacheStorage.formatBytes(state.totalOfflineBytes)}",
+                color = Muted, fontSize = 12.sp,
+            )
+        }
+        if (busy > 0) {
+            Surface(shape = CircleShape, color = SoftOrange) {
+                Text(
+                    "缓存中 $busy · ${(state.overallProgress * 100).toInt()}%", color = AccentInk, fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        }
+        Icon(AppIcons.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -631,6 +674,8 @@ internal fun SystemSettingsScreen(
     onAccount: () -> Unit,
     onStorage: () -> Unit,
     onBack: () -> Unit,
+    downloadState: DownloadUiState = DownloadUiState(),
+    onDownloadSettings: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var cacheBytes by remember { mutableStateOf<Long?>(null) }
@@ -692,6 +737,20 @@ internal fun SystemSettingsScreen(
                     iconTint = StatusWarn,
                     tag = "settings_account",
                     onClick = onAccount,
+                )
+                HorizontalDivider(
+                    color = Line.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(start = 68.dp, end = 16.dp),
+                )
+                SettingsHubRow(
+                    title = "下载设置",
+                    subtitle = "缓存位置、清晰度、Wi-Fi 与并发规则",
+                    pill = if (downloadState.settings.wifiOnly) "仅 Wi-Fi" else "允许流量",
+                    icon = AppIcons.Download,
+                    iconBg = SoftOrange,
+                    iconTint = AccentInk,
+                    tag = "settings_downloads",
+                    onClick = onDownloadSettings,
                 )
                 HorizontalDivider(
                     color = Line.copy(alpha = 0.55f),
@@ -1249,6 +1308,9 @@ internal fun StorageSettingsScreen(
     updateState: UpdateUiState,
     updateModel: UpdateViewModel,
     onBack: () -> Unit,
+    downloadState: DownloadUiState = DownloadUiState(),
+    onOpenDownloads: () -> Unit = {},
+    onOpenDownloadSettings: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1449,6 +1511,33 @@ internal fun StorageSettingsScreen(
                             Icon(AppIcons.VerifiedUser, null, Modifier.size(16.dp), tint = StatusOk)
                             Text(message, color = StatusOk, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                         }
+                    }
+                }
+            }
+        }
+        Surface(
+            shape = cardShape,
+            color = CardSurface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, Line, cardShape),
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("离线缓存（不会被一键清理）", color = Muted, fontSize = 12.sp)
+                Text(
+                    CacheStorage.formatBytes(downloadState.totalOfflineBytes),
+                    color = Ink, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold,
+                )
+                Text(
+                    "${downloadState.completedSeriesCount} 部 · ${downloadState.completedEpisodeCount} 集 · ${downloadState.storageSummary.displayPath}",
+                    color = Muted, fontSize = 12.sp,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(shape = CircleShape, color = Cream, modifier = Modifier.clip(CircleShape).testTag("storage_open_downloads").clickable(onClick = onOpenDownloads)) {
+                        Text("管理离线缓存", color = Ink, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                    }
+                    Surface(shape = CircleShape, color = Cream, modifier = Modifier.clip(CircleShape).testTag("storage_open_download_settings").clickable(onClick = onOpenDownloadSettings)) {
+                        Text("下载设置", color = Ink, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
                     }
                 }
             }

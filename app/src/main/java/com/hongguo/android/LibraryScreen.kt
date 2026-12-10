@@ -53,6 +53,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hongguo.account.AccountViewModel
+import com.hongguo.download.DownloadViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import java.util.Locale
 
 @Composable
@@ -69,6 +71,9 @@ internal fun CinemaChaseScreen(
     rootTag: String = "library_screen",
 ) {
     val history = state.tab == AppTab.HISTORY
+    val offline = state.tab == AppTab.OFFLINE_CACHE
+    val favoritesTab = !history && !offline
+    val downloadModel: DownloadViewModel = viewModel()
     val kind = if (history) "history" else "favorites"
     val activeEntries = if (history) state.history else state.chaseFavorites.map { it.entry }
     val canManage = activeEntries.isNotEmpty() || (!history && state.history.isNotEmpty())
@@ -83,7 +88,7 @@ internal fun CinemaChaseScreen(
         if (owner != null && accountAction?.first != owner) accountAction = null
     }
     LaunchedEffect(history, owner) {
-        if (!history) model.backfillPlaceholderFavoritesIfNeeded()
+        if (!history && !offline) model.backfillPlaceholderFavoritesIfNeeded()
     }
 
     val historyById = state.history.associateBy { it.card.id }
@@ -98,16 +103,17 @@ internal fun CinemaChaseScreen(
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            val chaseColor by animatedTabColor(!history, Ink, Muted)
+            val chaseColor by animatedTabColor(favoritesTab, Ink, Muted)
             val historyColor by animatedTabColor(history, Ink, Muted)
+            val offlineColor by animatedTabColor(offline, Ink, Muted)
 
             Text(
                 text = "收藏",
                 color = chaseColor,
-                fontSize = animatedTabSize(!history, 24.sp, 15.sp),
-                fontWeight = if (!history) FontWeight.Black else FontWeight.Medium,
+                fontSize = animatedTabSize(favoritesTab, 24.sp, 15.sp),
+                fontWeight = if (favoritesTab) FontWeight.Black else FontWeight.Medium,
                 modifier = Modifier
-                    .quietSelectable(!history) { model.selectTab(AppTab.FAVORITES) }
+                    .quietSelectable(favoritesTab) { model.selectTab(AppTab.FAVORITES) }
                     .heightIn(min = 44.dp)
                     .wrapContentHeight(Alignment.Bottom)
                     .testTag("library_favorites"),
@@ -123,6 +129,17 @@ internal fun CinemaChaseScreen(
                     .wrapContentHeight(Alignment.Bottom)
                     .testTag("library_history"),
             )
+            Text(
+                text = "缓存",
+                color = offlineColor,
+                fontSize = animatedTabSize(offline, 24.sp, 15.sp),
+                fontWeight = if (offline) FontWeight.Black else FontWeight.Medium,
+                modifier = Modifier
+                    .quietSelectable(offline) { model.selectTab(AppTab.OFFLINE_CACHE) }
+                    .heightIn(min = 44.dp)
+                    .wrapContentHeight(Alignment.Bottom)
+                    .testTag("library_offline"),
+            )
             Spacer(Modifier.weight(1f))
 
             if (managing && history && activeEntries.isNotEmpty()) {
@@ -133,7 +150,7 @@ internal fun CinemaChaseScreen(
                     Text("清空", color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
-            if (canManage) {
+            if (canManage && !offline) {
                 TextButton(
                     onClick = { managing = !managing },
                     modifier = Modifier.testTag("library_manage"),
@@ -148,6 +165,16 @@ internal fun CinemaChaseScreen(
             }
         }
 
+        if (offline) {
+            Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp)) {
+                // The floating capsule sits over the page here, so the list itself must end above it.
+                OfflineCacheTabContent(
+                    model, downloadModel, Modifier.fillMaxSize(),
+                    bottomPadding = 28.dp + LocalNavClearance.current,
+                )
+            }
+            return@Column
+        }
         val itemPrefix = if (history) "history" else "favorite"
         val error = state.libraryError ?: if (history) state.historyError else state.chaseFavoritesError
         accountAction?.takeIf { owner == null || it.first == owner }?.let { (_, id) ->

@@ -1,6 +1,7 @@
 package com.hongguo.android
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.widget.Toast
@@ -46,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,15 +70,33 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hongguo.account.AccountSessionStatus
 import com.hongguo.account.AccountViewModel
+import com.hongguo.download.DownloadService
+import com.hongguo.download.DownloadViewModel
 import com.hongguo.tv.TvMode
 
 private val GlassRailWidth = 60.dp
 private val GlassRailMargin = 8.dp
 
 class MainActivity : ComponentActivity() {
+    private val openDownloadsSignal = mutableIntStateOf(0)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(DownloadService.EXTRA_OPEN_DOWNLOADS, false)) {
+            // Consume the extra so a later recreation does not jump to the downloads page again.
+            intent.removeExtra(DownloadService.EXTRA_OPEN_DOWNLOADS)
+            openDownloadsSignal.intValue += 1
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (TvMode.redirectFromPhoneIfNeeded(this)) return
+        if (intent?.getBooleanExtra(DownloadService.EXTRA_OPEN_DOWNLOADS, false) == true) {
+            intent.removeExtra(DownloadService.EXTRA_OPEN_DOWNLOADS)
+            openDownloadsSignal.intValue += 1
+        }
         applyThemeWindow(storedThemePalette())
         setContent {
             val model: HongguoViewModel = viewModel()
@@ -106,6 +126,15 @@ class MainActivity : ComponentActivity() {
                 val accountState by accountModel.state.collectAsStateWithLifecycle()
                 val updateModel: UpdateViewModel = viewModel()
                 val updateState by updateModel.state.collectAsStateWithLifecycle()
+                val downloadModel: DownloadViewModel = viewModel()
+                val downloadState by downloadModel.state.collectAsStateWithLifecycle()
+                val openDownloadsTick by openDownloadsSignal
+                LaunchedEffect(openDownloadsTick) {
+                    if (openDownloadsTick > 0) {
+                        if (state.selectedCard != null) model.backToSearch()
+                        model.openDownloads()
+                    }
+                }
                 val signedIn = accountState.sessionStatus == AccountSessionStatus.LOGGED_IN
                 var immersiveCommentsOpen by remember { mutableStateOf(false) }
                 var commentLoginVisible by rememberSaveable { mutableStateOf(false) }
@@ -137,7 +166,11 @@ class MainActivity : ComponentActivity() {
                         state.tab == AppTab.PLAYBACK_SETTINGS -> model.closePlaybackSettings()
                         state.tab == AppTab.ACCOUNT_SETTINGS -> model.closeAccountSettings()
                         state.tab == AppTab.STORAGE_SETTINGS -> model.closeStorageSettings()
+                        state.tab == AppTab.DOWNLOADS -> model.closeDownloads()
+                        state.tab == AppTab.DOWNLOAD_SETTINGS -> model.closeDownloadSettings()
                         state.tab == AppTab.ABOUT -> model.closeAbout()
+                        // 缓存 lives beside 收藏 / 历史, so back returns to 收藏 instead of leaving 片单.
+                        state.tab == AppTab.OFFLINE_CACHE -> model.selectTab(AppTab.FAVORITES)
                         state.tab in setOf(AppTab.HISTORY, AppTab.FAVORITES) -> model.closeLibrary()
                         state.tab in setOf(AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES) -> model.closeMyLibrary()
                         else -> model.selectTab(AppTab.HOME)
@@ -150,7 +183,8 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.fillMaxSize()) {
                     val showNav = !feedCommentsOpen && !showDetailPage && state.tab !in setOf(
                         AppTab.SEARCH, AppTab.RANK, AppTab.NEW_DRAMA_CALENDAR, AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE,
-                        AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS, AppTab.STORAGE_SETTINGS, AppTab.ABOUT, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES,
+                        AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS, AppTab.STORAGE_SETTINGS, AppTab.DOWNLOADS, AppTab.DOWNLOAD_SETTINGS,
+                        AppTab.ABOUT, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES,
                     )
                     // 液态玻璃: the bar floats as a liquid-glass capsule and the page runs underneath it.
                     val floatingNav = showNav && state.navBarStyle == NavBarStyle.GLASS
@@ -252,7 +286,7 @@ class MainActivity : ComponentActivity() {
                                 AppTab.NEW_DRAMA_CALENDAR -> NewDramaCalendarScreen(model, accountModel)
                                 AppTab.SEARCH -> SearchScreen(state, model,
                                     trending = state.home.items.ifEmpty { state.category.items }.take(10))
-                                AppTab.FAVORITES, AppTab.HISTORY -> when (layout) {
+                                AppTab.FAVORITES, AppTab.HISTORY, AppTab.OFFLINE_CACHE -> when (layout) {
                                     AppThemeStyle.IMMERSIVE -> ImmersiveLibrary(tabState, model, accountModel)
                                     AppThemeStyle.CARDS -> CardsLibrary(tabState, model, accountModel)
                                     AppThemeStyle.WARM -> LibraryScreen(tabState, model, accountModel)
@@ -279,9 +313,11 @@ class MainActivity : ComponentActivity() {
                                     historyCount = state.history.size)
                                 AppTab.SETTINGS -> SystemSettingsScreen(tabState,
                                     accountState = accountState,
+                                    downloadState = downloadState,
                                     onAppearance = { model.selectTab(AppTab.THEME_STYLE) },
                                     onPlayback = { model.selectTab(AppTab.PLAYBACK_SETTINGS) },
                                     onAccount = { model.selectTab(AppTab.ACCOUNT_SETTINGS) },
+                                    onDownloadSettings = model::openDownloadSettings,
                                     onStorage = { model.selectTab(AppTab.STORAGE_SETTINGS) },
                                     onBack = model::closeSettings)
                                 AppTab.THEME_STYLE -> ThemeStyleScreen(tabState, model, model::closeThemeStyle)
@@ -292,7 +328,16 @@ class MainActivity : ComponentActivity() {
                                     onOpenHistory = model::openPlayHistory,
                                     onOpenAccount = { model.selectTab(AppTab.ACCOUNT) },
                                     onBack = model::closeAccountSettings)
-                                AppTab.STORAGE_SETTINGS -> StorageSettingsScreen(updateState, updateModel, model::closeStorageSettings)
+                                AppTab.STORAGE_SETTINGS -> StorageSettingsScreen(
+                                    updateState,
+                                    updateModel,
+                                    downloadState = downloadState,
+                                    onOpenDownloads = model::openDownloads,
+                                    onOpenDownloadSettings = model::openDownloadSettings,
+                                    onBack = model::closeStorageSettings,
+                                )
+                                AppTab.DOWNLOADS -> DownloadManagerScreen(model, downloadModel, onBack = model::closeDownloads)
+                                AppTab.DOWNLOAD_SETTINGS -> DownloadSettingsScreen(downloadModel, onBack = model::closeDownloadSettings)
                                 AppTab.ABOUT -> AboutSoftwareScreen(updateState, updateModel, model::closeAbout)
                                 AppTab.PLAY_HISTORY -> PlayHistoryScreen(tabState, model)
                                 AppTab.LOCAL_FAVORITES -> LocalFavoritesScreen(tabState, model)
@@ -398,6 +443,17 @@ class MainActivity : ComponentActivity() {
                 // A startup update prompt waits until the theme picker has been answered, so two dialogs never stack.
                 UpdateDialogs(updateState, updateModel, this@MainActivity, deferred = state.themeOnboardingPending)
                 ReservationResultDialog(accountState.reservationResult, accountModel::consumeReservationResult)
+                val downloadNotice = downloadState.notice
+                LaunchedEffect(downloadNotice, state.playerOpen) {
+                    if (downloadNotice == null) return@LaunchedEffect
+                    downloadModel.consumeNotice()
+                    if (state.playerOpen) {
+                        Toast.makeText(this@MainActivity, downloadNotice, Toast.LENGTH_SHORT).show()
+                    } else {
+                        snackbar.showSnackbar(downloadNotice, duration = SnackbarDuration.Short)
+                    }
+                }
+                DownloadHostDialogs(downloadModel)
                 }
             }
         }
@@ -437,9 +493,10 @@ internal fun AnimatedContentTransitionScope<String>.pageTransition(from: String,
         key.startsWith("detail_") -> 3
         key == "tab_${AppTab.THEME_STYLE.name}" || key == "tab_${AppTab.PLAYBACK_SETTINGS.name}" ||
             key == "tab_${AppTab.ACCOUNT_SETTINGS.name}" || key == "tab_${AppTab.STORAGE_SETTINGS.name}" ||
-            key == "tab_${AppTab.ACCOUNT.name}" -> 2
+            key == "tab_${AppTab.DOWNLOAD_SETTINGS.name}" || key == "tab_${AppTab.ACCOUNT.name}" -> 2
         key == "tab_${AppTab.SEARCH.name}" || key == "tab_${AppTab.RANK.name}" ||
             key == "tab_${AppTab.NEW_DRAMA_CALENDAR.name}" ||
+            key == "tab_${AppTab.DOWNLOADS.name}" ||
             key == "tab_${AppTab.SETTINGS.name}" || key == "tab_${AppTab.ABOUT.name}" ||
             key == "tab_${AppTab.PLAY_HISTORY.name}" || key == "tab_${AppTab.LOCAL_FAVORITES.name}" -> 1
         else -> 0
