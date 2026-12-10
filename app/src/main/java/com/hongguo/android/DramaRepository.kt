@@ -15,6 +15,7 @@ import com.hongguo.api.service.PublicEpisodeSource
 import com.hongguo.api.service.Stream
 import com.hongguo.api.service.ProgressiveMedia
 import com.hongguo.api.util.Json
+import com.hongguo.download.EpisodeDownloadRecord
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -91,6 +92,8 @@ data class PreparedVideo(
     val requestId: Long = 0,
     val session: ProgressiveMedia.Session? = null,
     val qualityLabel: String = "",
+    val contentUri: String = "",
+    val isOffline: Boolean = false,
 )
 
 /** UI uses the on-device Java core directly; no localhost service is involved. */
@@ -222,13 +225,23 @@ class DramaRepository {
     /** Detail payloads escape separators; covers keep working after unescaping them. */
     private fun cleanUrl(value: String) = value.replace("\\/", "/").replace("\\u002F", "/").replace("&amp;", "&")
 
-    suspend fun prepare(episode: Episode, seriesId: String, allowFallback: Boolean = true, quality: String = "",
+    internal suspend fun prepare(episode: Episode, seriesId: String, allowFallback: Boolean = true, quality: String = "",
+                        offlineLookup: ((String, String, String) -> EpisodeDownloadRecord?)? = null,
                         progress: (String, Long, Long) -> Unit): PreparedVideo {
         val context = currentCoroutineContext()
         var allocated: ProgressiveMedia.Session? = null
         var handedOff = false
         try {
             val result = runInterruptible(Dispatchers.IO) {
+                offlineLookup?.invoke(seriesId, episode.id, quality)?.let { offline ->
+                    return@runInterruptible PreparedVideo(
+                        episodeId = episode.id,
+                        path = offline.filePath,
+                        qualityLabel = offline.actualQualityLabel.ifBlank { offline.quality },
+                        contentUri = offline.fileUri,
+                        isOffline = true,
+                    )
+                }
                 Stream.cachedPath(episode.id, quality)?.let { return@runInterruptible PreparedVideo(episode.id, it) }
                 var opening = true
                 val listener = object : Stream.Progress {

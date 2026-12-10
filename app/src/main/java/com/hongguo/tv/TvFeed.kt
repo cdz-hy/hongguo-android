@@ -73,11 +73,11 @@ private fun tvPreview(card: DramaCard?, model: HongguoViewModel, retry: Int): Tv
         try {
             val (detail, media) = model.previewFirstEpisode(card)
             video = media
-            if (media.session == null && media.path.isNotBlank()) {
+            if (media.session == null && !media.isOffline && media.path.isNotBlank()) {
                 Stream.pin(media.path)
                 pinnedPath = media.path
             }
-            val handle = videoSourceHandleFor(media)
+            val handle = videoSourceHandleFor(media, context)
             source = handle
             val control = DefaultLoadControl.Builder().setBufferDurationsMs(3_000, 15_000, 500, 1_000)
                 .setTargetBufferBytes(6 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(true).build()

@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import android.content.Context
 import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -9,6 +10,7 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -144,7 +146,7 @@ class VideoSourceHandle internal constructor(
 
 /** The URI contains no upstream address, authorization data, or content identifier. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-fun videoSourceHandleFor(video: PreparedVideo): VideoSourceHandle {
+fun videoSourceHandleFor(video: PreparedVideo, context: Context? = null): VideoSourceHandle {
     val session = video.session
     val factory: DataSource.Factory
     val cancelReads: () -> Unit
@@ -156,6 +158,11 @@ fun videoSourceHandleFor(video: PreparedVideo): VideoSourceHandle {
         cancelReads = progressive::cancelActiveReads
         hasFailure = { progressive.failed }
         uri = Uri.parse("hongguo-progressive://local/video.mp4")
+    } else if (video.contentUri.isNotBlank() && context != null) {
+        factory = DefaultDataSource.Factory(context)
+        cancelReads = {}
+        hasFailure = { false }
+        uri = Uri.parse(video.contentUri)
     } else {
         factory = FileDataSource.Factory()
         cancelReads = {}
@@ -171,4 +178,5 @@ fun videoSourceHandleFor(video: PreparedVideo): VideoSourceHandle {
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-fun mediaSourceFor(video: PreparedVideo): MediaSource = videoSourceHandleFor(video).mediaSource
+fun mediaSourceFor(video: PreparedVideo, context: Context? = null): MediaSource =
+    videoSourceHandleFor(video, context).mediaSource
