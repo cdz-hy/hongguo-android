@@ -171,7 +171,7 @@ private fun MoreMainView(
     onEnterPiP: () -> Unit,
     onCleanScreen: () -> Unit,
     downloadedCount: Int,
-    onOpenDownload: (() -> Unit)?,
+    onOpenDownload: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val summary = buildString {
@@ -274,7 +274,7 @@ private fun MoreMainView(
                     .testTag("player_more_download")
                     .clickable(role = Role.Button) {
                         onDismiss()
-                        onOpenDownload()
+                        onOpenDownload.invoke()
                     }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,

@@ -80,6 +80,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.hongguo.account.AccountViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hongguo.download.DownloadTaskStatus
+import com.hongguo.download.DownloadViewModel
 
 @Composable
 internal fun DetailScreen(state: HongguoUiState, model: HongguoViewModel, accountModel: AccountViewModel) {
@@ -132,7 +135,6 @@ private fun CinemaDetailContent(
     var summaryExpanded by rememberSaveable(card.id) { mutableStateOf(false) }
     var posterPreviewOpen by rememberSaveable(card.id) { mutableStateOf(false) }
     var reviewsOpen by rememberSaveable(card.id) { mutableStateOf(false) }
-    var downloadPickerOpen by rememberSaveable(card.id) { mutableStateOf(false) }
     // Adaptive portrait ratio matching the poster's intrinsic ratio (defaults to 3:4 = 0.75f).
     var posterRatio by remember(coverUrl) { mutableFloatStateOf(0.75f) }
 
@@ -146,15 +148,18 @@ private fun CinemaDetailContent(
     val backdropHeight = posterTop + posterHeight + 24.dp
     val episodeLabel = detail?.episodes?.getOrNull(state.episodePosition)?.index
         ?: detail?.episodes?.firstOrNull()?.index
-
-    val allDownloads by model.downloadManager.downloads.collectAsStateWithLifecycle()
-    val downloadedEpisodeIds = remember(card.id, allDownloads) {
-        allDownloads.filter { it.series.id == card.id && it.state == DownloadState.COMPLETED }
-            .mapTo(HashSet()) { it.episode.id }
+    val downloadModel: DownloadViewModel = viewModel()
+    val downloadState by downloadModel.state.collectAsStateWithLifecycle()
+    var downloadOpen by remember(card.id) { mutableStateOf(false) }
+    val downloadedEpisodeIds = remember(downloadState.episodesMap, card.id) {
+        downloadState.episodesMap.values
+            .filter { it.seriesId == card.id && it.status == DownloadTaskStatus.COMPLETED }
+            .mapTo(HashSet()) { it.episodeId }
     }
-    val activeDownloadCount = remember(card.id, allDownloads) {
-        allDownloads.count { it.series.id == card.id && it.state in setOf(DownloadState.QUEUED, DownloadState.DOWNLOADING) }
+    val activeDownloadCount = remember(downloadState.episodesMap, card.id) {
+        downloadState.episodesMap.values.count { it.seriesId == card.id && it.status.isQueuedOrActive }
     }
+    if (downloadOpen) DownloadSheetHost(card, detail) { downloadOpen = false }
 
     val episodes: LazyListScope.() -> Unit = {
         if (detail != null) {
@@ -171,7 +176,7 @@ private fun CinemaDetailContent(
                     range = -1
                 },
                 onPlay = model::playEpisode,
-                onDownload = { downloadPickerOpen = true },
+                onDownload = { downloadOpen = true },
             )
         }
     }
@@ -367,7 +372,8 @@ private fun CinemaDetailContent(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp),
                     ) {
-                        DetailActions(card, detail, favorite, episodeLabel, state.loadingDetail, model, accountModel)
+                        DetailActions(card, detail, favorite, episodeLabel, state.loadingDetail, model, accountModel,
+                    onDownload = { downloadOpen = true })
                     }
                 }
 
@@ -445,21 +451,6 @@ private fun CinemaDetailContent(
             initialPage = state.reviewFirstPage, onDismiss = { reviewsOpen = false },
             pageLoader = { offset -> model.loadSeriesReviews(card.id, offset) },
         )
-        if (downloadPickerOpen && pageActive && detail.episodes.isNotEmpty()) {
-            val downloadDetail = if (detail.cover == coverUrl) detail else detail.copy(cover = coverUrl)
-            DownloadEpisodePicker(
-                detail = downloadDetail,
-                quality = state.playbackQuality,
-                manager = model.downloadManager,
-                currentEpisodeIndex = state.episodePosition.coerceAtLeast(0),
-                onOpenManager = {
-                    downloadPickerOpen = false
-                    model.closeDetail()
-                    model.openDownloadManager()
-                },
-                onDismiss = { downloadPickerOpen = false },
-            )
-        }
     }
 
     if (posterPreviewOpen && coverUrl.isNotBlank()) {
@@ -504,6 +495,7 @@ private fun DetailActions(
     loading: Boolean,
     model: HongguoViewModel,
     accountModel: AccountViewModel,
+    onDownload: () -> Unit = {},
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -576,6 +568,23 @@ private fun DetailActions(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                 )
+            }
+        }
+        // Offline cache entry
+        Surface(
+            onClick = onDownload,
+            shape = RoundedCornerShape(14.dp),
+            color = CardSurface,
+            border = BorderStroke(1.dp, Line),
+            modifier = Modifier.heightIn(min = 48.dp).testTag("detail_download"),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(AppIcons.Download, contentDescription = null, modifier = Modifier.size(20.dp), tint = Ink)
+                Text("缓存", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
         }
     }
@@ -737,7 +746,7 @@ private fun LazyListScope.detailEpisodes(
                                     .padding(4.dp)
                                     .size(6.dp)
                                     .clip(CircleShape)
-                                    .background(if (selected) OnOrange else StatusOk)
+                                    .background(if (selected) OnOrange else StatusOk),
                             )
                         }
                     }

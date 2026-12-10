@@ -132,9 +132,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hongguo.account.AccountSessionStatus
 import com.hongguo.android.danmaku.DanmakuOverlay
 import com.hongguo.android.danmaku.DanmakuPrefs
+import com.hongguo.download.DownloadTaskStatus
+import com.hongguo.download.DownloadViewModel
 import androidx.media3.common.Player
 import android.widget.Toast
 import kotlinx.coroutines.Job
@@ -321,14 +324,19 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     var showInfo by rememberSaveable(detail.id) { mutableStateOf(false) }
     var showDanmaku by rememberSaveable(detail.id) { mutableStateOf(false) }
     var showComments by rememberSaveable(detail.id) { mutableStateOf(false) }
+    var showDownload by remember(detail.id) { mutableStateOf(false) }
+    if (showDownload) DownloadSheetHost(
+        DramaCard(detail.id, detail.title, detail.cover, detail.episodes.size, detail.summary), detail,
+    ) { showDownload = false }
     val dismissComments = { showComments = false }
     var showMore by rememberSaveable(detail.id) { mutableStateOf(false) }
-    var showDownloadPicker by rememberSaveable(detail.id) { mutableStateOf(false) }
     var moreSubview by rememberSaveable(detail.id) { mutableStateOf(PlayerMoreSubview.MAIN) }
-    val allDownloads by model.downloadManager.downloads.collectAsStateWithLifecycle()
-    val downloadedEpisodeIds = remember(detail.id, allDownloads) {
-        allDownloads.filter { it.series.id == detail.id && it.state == DownloadState.COMPLETED }
-            .mapTo(HashSet()) { it.episode.id }
+    val downloadModel: DownloadViewModel = viewModel()
+    val downloadState by downloadModel.state.collectAsStateWithLifecycle()
+    val downloadedEpisodeIds = remember(detail.id, downloadState.episodesMap) {
+        downloadState.episodesMap.values
+            .filter { it.seriesId == detail.id && it.status == DownloadTaskStatus.COMPLETED }
+            .mapTo(HashSet()) { it.episodeId }
     }
     val latestDownloadedEpisodeIds = rememberUpdatedState(downloadedEpisodeIds)
     var doubleSpeedHeld by remember(state.video?.requestId) { mutableStateOf(false) }
@@ -391,7 +399,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val selectedPageSettled = animatingSync == null && (state.lastTransitionAutomatic || pager.settledPage == selected)
     val activeVideo = state.video?.takeIf { selectedPageSettled && it.episodeId == selectedEpisodeId }
     // A temporary drag disables the owner without discarding this request's pause/resume intent.
-    val playerPanelOpen = showEpisodes || showSpeed || showQuality || showInfo || showDanmaku || showComments || showMore || showDownloadPicker
+    val playerPanelOpen = showEpisodes || showSpeed || showQuality || showInfo || showDanmaku || showComments || showMore || showDownload
     val sheetOpen = playerPanelOpen || levelControl != null
     val temporaryDoubleSpeed = doubleSpeedHeld && activeVideo != null && !sheetOpen
     val holdSpeed = maxOf(2f, state.playbackSpeed)
@@ -986,6 +994,14 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     enabled = active && !sheetOpen && !pager.isScrollInProgress && visibleIndex == selected,
                     onClick = { showComments = true },
                 )
+                PlayerRailAction(
+                    text = "缓存",
+                    icon = AppIcons.Download,
+                    label = "缓存本剧",
+                    tag = "player_download",
+                    enabled = active && !sheetOpen,
+                    onClick = { showDownload = true },
+                )
             }
         }
 
@@ -1244,7 +1260,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 onSleepTimerFinishEpisodeChange = { model.setSleepTimerFinishCurrentEpisode(it) },
                 onChangeDanmaku = model::setDanmaku,
                 downloadedCount = downloadedEpisodeIds.size,
-                onOpenDownload = { showDownloadPicker = true },
+                onOpenDownload = { showDownload = true },
                 onDismiss = { showMore = false; moreSubview = PlayerMoreSubview.MAIN },
             )
         }
@@ -1356,27 +1372,12 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     onSleepTimerFinishEpisodeChange = { model.setSleepTimerFinishCurrentEpisode(it) },
                     onChangeDanmaku = model::setDanmaku,
                     downloadedCount = downloadedEpisodeIds.size,
-                    onOpenDownload = { showDownloadPicker = true },
+                    onOpenDownload = { showDownload = true },
                     onDismiss = { showMore = false; moreSubview = PlayerMoreSubview.MAIN },
                 )
                 Spacer(Modifier.height(16.dp))
             }
         }
-    }
-
-    if (showDownloadPicker && active) {
-        DownloadEpisodePicker(
-            detail = detail,
-            quality = state.playbackQuality,
-            manager = model.downloadManager,
-            currentEpisodeIndex = selected,
-            onOpenManager = {
-                showDownloadPicker = false
-                model.closePlayer()
-                model.openDownloadManager()
-            },
-            onDismiss = { showDownloadPicker = false },
-        )
     }
 }
 

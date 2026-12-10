@@ -155,12 +155,12 @@ private data class BackgroundMediaSelection(
 )
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-private fun acquireMediaSlot(context: android.content.Context, video: PreparedVideo): ActiveMediaSlot? {
+private fun acquireMediaSlot(context: Context, video: PreparedVideo): ActiveMediaSlot? {
     val session = video.session
     var pinnedPath: String? = null
     if (session != null) {
         if (!session.retain()) return null
-    } else if (video.path.isNotBlank() && !video.path.startsWith("content://")) {
+    } else if (!video.isOffline && video.path.isNotBlank() && !video.path.startsWith("content://")) {
         Stream.pin(video.path)
         pinnedPath = video.path
     }

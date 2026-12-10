@@ -2,6 +2,7 @@
 /.local/
 .kotlin/
 **/build/
+/app/release/
 local.properties
 *.jks
 *.keystore

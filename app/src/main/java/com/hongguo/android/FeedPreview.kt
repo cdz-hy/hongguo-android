@@ -102,8 +102,8 @@ internal fun rememberFeedPreview(card: DramaCard?, enabled: Boolean, model: Hong
                         fallback
                     }
                     video = prepared
-                    if (prepared.session == null && prepared.path.isNotBlank()) { Stream.pin(prepared.path); pinned = true }
-                    val source = videoSourceHandleFor(prepared)
+                    if (prepared.session == null && !prepared.isOffline && prepared.path.isNotBlank()) { Stream.pin(prepared.path); pinned = true }
+                    val source = videoSourceHandleFor(prepared, context)
                     handle = source
                     val loadControl = DefaultLoadControl.Builder()
                         .setBufferDurationsMs(3_000, 15_000, 500, 1_000)

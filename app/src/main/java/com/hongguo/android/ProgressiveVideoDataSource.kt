@@ -11,6 +11,7 @@ import androidx.media3.datasource.ContentDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -158,6 +159,11 @@ fun videoSourceHandleFor(video: PreparedVideo, context: Context? = null): VideoS
         cancelReads = progressive::cancelActiveReads
         hasFailure = { progressive.failed }
         uri = Uri.parse("hongguo-progressive://local/video.mp4")
+    } else if (video.contentUri.isNotBlank() && context != null) {
+        factory = DefaultDataSource.Factory(context)
+        cancelReads = {}
+        hasFailure = { false }
+        uri = Uri.parse(video.contentUri)
     } else {
         val contentUri = video.path.startsWith("content://")
         factory = if (contentUri) DataSource.Factory { ContentDataSource(requireNotNull(context)) }
@@ -175,4 +181,5 @@ fun videoSourceHandleFor(video: PreparedVideo, context: Context? = null): VideoS
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-fun mediaSourceFor(video: PreparedVideo): MediaSource = videoSourceHandleFor(video).mediaSource
+fun mediaSourceFor(video: PreparedVideo, context: Context? = null): MediaSource =
+    videoSourceHandleFor(video, context).mediaSource

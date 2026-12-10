@@ -9,11 +9,13 @@ import com.hongguo.api.playback.AndroidPlaybackProfile
 import com.hongguo.api.service.AppSource
 import com.hongguo.api.service.PlaybackDevice
 import com.hongguo.api.util.Config
+import com.hongguo.download.DownloadRepository
 import java.security.SecureRandom
 
 class HongguoApplication : Application() {
     /** The media and account requesters share lifecycle, never credentials or device identity. */
     val accountRepository: AccountRepository by lazy { AccountRepository(this) }
+    internal val downloadRepository: DownloadRepository by lazy { DownloadRepository(this) }
 
     override fun onCreate() {
         super.onCreate()

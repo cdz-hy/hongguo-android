@@ -610,6 +610,14 @@ private fun FeedActionRail(card: DramaCard, page: Int, favorite: Boolean, previe
             contentDescription = "选集",
             tag = "immersive_episodes_$page",
         ) { model.openDrama(card) }
+        var downloadOpen by remember(card.id) { mutableStateOf(false) }
+        RailAction(
+            icon = AppIcons.Download,
+            label = "缓存",
+            contentDescription = "缓存本剧",
+            tag = "immersive_download_$page",
+        ) { downloadOpen = true }
+        if (downloadOpen) DownloadSheetHost(card, preview?.detail) { downloadOpen = false }
     }
 }
 
