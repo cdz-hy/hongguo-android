@@ -79,6 +79,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.hongguo.account.AccountViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hongguo.download.DownloadTaskStatus
+import com.hongguo.download.DownloadViewModel
 
 @Composable
 internal fun DetailScreen(state: HongguoUiState, model: HongguoViewModel, accountModel: AccountViewModel) {
@@ -144,6 +147,15 @@ private fun CinemaDetailContent(
     val backdropHeight = posterTop + posterHeight + 24.dp
     val episodeLabel = detail?.episodes?.getOrNull(state.episodePosition)?.index
         ?: detail?.episodes?.firstOrNull()?.index
+    val downloadModel: DownloadViewModel = viewModel()
+    val downloadState by downloadModel.state.collectAsStateWithLifecycle()
+    var downloadOpen by remember(card.id) { mutableStateOf(false) }
+    val cachedIds = remember(downloadState.episodesMap, card.id) {
+        downloadState.episodesMap.values
+            .filter { it.seriesId == card.id && it.status == DownloadTaskStatus.COMPLETED }
+            .mapTo(HashSet()) { it.episodeId }
+    }
+    if (downloadOpen) DownloadSheetHost(card, detail) { downloadOpen = false }
 
     val episodes: LazyListScope.() -> Unit = {
         if (detail != null) {
@@ -154,6 +166,8 @@ private fun CinemaDetailContent(
                     range = -1
                 },
                 onPlay = model::playEpisode,
+                cachedEpisodeIds = cachedIds,
+                onBatchDownload = { downloadOpen = true },
             )
         }
     }
@@ -349,7 +363,8 @@ private fun CinemaDetailContent(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp),
                     ) {
-                        DetailActions(card, detail, favorite, episodeLabel, state.loadingDetail, model, accountModel)
+                        DetailActions(card, detail, favorite, episodeLabel, state.loadingDetail, model, accountModel,
+                    onDownload = { downloadOpen = true })
                     }
                 }
 
@@ -471,6 +486,7 @@ private fun DetailActions(
     loading: Boolean,
     model: HongguoViewModel,
     accountModel: AccountViewModel,
+    onDownload: () -> Unit = {},
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -545,6 +561,23 @@ private fun DetailActions(
                 )
             }
         }
+        // Offline cache entry
+        Surface(
+            onClick = onDownload,
+            shape = RoundedCornerShape(14.dp),
+            color = CardSurface,
+            border = BorderStroke(1.dp, Line),
+            modifier = Modifier.heightIn(min = 48.dp).testTag("detail_download"),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(AppIcons.Download, contentDescription = null, modifier = Modifier.size(20.dp), tint = Ink)
+                Text("缓存", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
+        }
     }
 }
 
@@ -600,6 +633,8 @@ private fun LazyListScope.detailEpisodes(
     onRange: (Int) -> Unit,
     onToggleSort: () -> Unit,
     onPlay: (Int) -> Unit,
+    cachedEpisodeIds: Set<String> = emptySet(),
+    onBatchDownload: () -> Unit = {},
 ) {
     if (detail.episodes.isEmpty()) return
     val orderedIndices = if (reverseOrder) detail.episodes.indices.reversed() else detail.episodes.indices.toList()
@@ -634,6 +669,20 @@ private fun LazyListScope.detailEpisodes(
                                 .testTag("episode_range_$i"),
                         )
                     }
+                }
+            }
+            if (detail.episodes.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onBatchDownload)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .testTag("detail_batch_download"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(AppIcons.Download, null, Modifier.size(14.dp), tint = Muted)
+                    Text("批量缓存", color = Muted, fontSize = 12.sp)
                 }
             }
             if (detail.episodes.size > 1) {
@@ -675,6 +724,12 @@ private fun LazyListScope.detailEpisodes(
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             modifier = Modifier.padding(vertical = 10.dp),
                         )
+                        if (detail.episodes[index].id in cachedEpisodeIds) {
+                            Box(
+                                Modifier.align(Alignment.TopEnd).padding(5.dp).size(6.dp)
+                                    .clip(CircleShape).background(if (selected) OnOrange else StatusOk),
+                            )
+                        }
                     }
                 }
             }

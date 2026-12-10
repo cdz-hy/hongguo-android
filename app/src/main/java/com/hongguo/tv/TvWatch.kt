@@ -19,6 +19,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -35,7 +36,9 @@ import com.hongguo.account.AccountViewModel
 import com.hongguo.android.*
 import com.hongguo.android.danmaku.DanmakuOverlay
 import com.hongguo.android.danmaku.DanmakuPrefs
+import com.hongguo.download.DownloadRepository
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val panelColor = Color(0xff211e22)
 private val secondaryText = Color(0xffd6cdd0)
@@ -85,6 +88,7 @@ private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account:
                 }
             } else if (!state.loadingDetail && state.detailError == null) Text("暂时没有可播放的集数", color = secondaryText)
             val favorited = state.chaseFavorites.any { it.entry.card.id == card.id }
+            TvDownloadActions(card, detail, current?.index ?: 0, model)
             TvButton(if (favorited) "已收藏" else "收藏", { model.toggleFavorite(card) }, selected = favorited)
             detail?.cast?.takeIf { it.isNotEmpty() }?.let { cast ->
                 Text("演员", color = Color.White, fontWeight = FontWeight.SemiBold)
@@ -94,6 +98,41 @@ private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account:
         }
     }
     if (chooser && detail != null) EpisodeChooser(detail, state.episodePosition, { chooser = false }) { index -> chooser = false; model.playEpisode(index) }
+}
+
+/** TV has no bottom sheet: offer one-press caching for the whole drama or the ten episodes after this one. */
+@Composable
+private fun TvDownloadActions(card: DramaCard, detail: DramaDetail?, currentIndex: Int, model: HongguoViewModel) {
+    val downloads = (LocalContext.current.applicationContext as HongguoApplication).downloadRepository
+    val scope = rememberCoroutineScope()
+    var notice by remember(card.id) { mutableStateOf<String?>(null) }
+
+    fun cache(take: (List<Episode>) -> List<Episode>) {
+        scope.launch {
+            val loaded = detail ?: runCatching { model.loadDetailForDownload(card) }.getOrNull()
+            if (loaded == null) {
+                notice = "获取剧集失败，请稍后重试"
+                return@launch
+            }
+            val episodes = take(loaded.episodes)
+            if (episodes.isEmpty()) {
+                notice = "没有需要缓存的剧集"
+                return@launch
+            }
+            downloads.enqueueEpisodes(card, loaded, episodes)
+            notice = "已加入 ${episodes.size} 集缓存队列"
+        }
+    }
+
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        TvButton("缓存本剧", {
+            cache { it }
+        }, Modifier.testTag("tv_detail_cache_all"))
+        TvButton("缓存后 10 集", {
+            cache { episodes -> episodes.filter { it.index > currentIndex }.take(10) }
+        }, Modifier.testTag("tv_detail_cache_next"), enabled = currentIndex > 0)
+        notice?.let { Text(it, color = secondaryText, fontSize = 13.sp) }
+    }
 }
 
 @Composable

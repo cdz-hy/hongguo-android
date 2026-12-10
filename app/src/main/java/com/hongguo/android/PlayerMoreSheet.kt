@@ -96,6 +96,7 @@ internal fun PlayerMoreContent(
     onChangeDanmaku: (com.hongguo.android.danmaku.DanmakuSettings) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenDownload: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -120,6 +121,7 @@ internal fun PlayerMoreContent(
                 onEnterPiP = onEnterPiP,
                 onCleanScreen = onCleanScreen,
                 onDismiss = onDismiss,
+                onOpenDownload = onOpenDownload,
             )
             PlayerMoreSubview.TIMER -> MoreTimerView(
                 sleepTimer = state.sleepTimer,
@@ -167,6 +169,7 @@ private fun MoreMainView(
     onEnterPiP: () -> Unit,
     onCleanScreen: () -> Unit,
     onDismiss: () -> Unit,
+    onOpenDownload: () -> Unit = {},
 ) {
     val summary = buildString {
         append(moreQualityShortLabel(state.playbackQuality))
@@ -257,6 +260,17 @@ private fun MoreMainView(
                 modifier = Modifier.weight(1f),
                 onClick = onToggleAutoPlayNext,
             )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MoreActionTile(
+                icon = AppIcons.Download,
+                label = "离线缓存",
+                active = false,
+                tag = "player_more_download",
+                modifier = Modifier.weight(1f),
+                onClick = { onDismiss(); onOpenDownload() },
+            )
+            Spacer(Modifier.weight(2f))
         }
     }
 

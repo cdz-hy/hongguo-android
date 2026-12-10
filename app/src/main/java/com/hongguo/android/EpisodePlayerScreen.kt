@@ -263,6 +263,10 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     var showInfo by rememberSaveable(detail.id) { mutableStateOf(false) }
     var showDanmaku by rememberSaveable(detail.id) { mutableStateOf(false) }
     var showComments by rememberSaveable(detail.id) { mutableStateOf(false) }
+    var showDownload by remember(detail.id) { mutableStateOf(false) }
+    if (showDownload) DownloadSheetHost(
+        DramaCard(detail.id, detail.title, detail.cover, detail.episodes.size, detail.summary), detail,
+    ) { showDownload = false }
     val dismissComments = { showComments = false }
     var showMore by rememberSaveable(detail.id) { mutableStateOf(false) }
     var moreSubview by rememberSaveable(detail.id) { mutableStateOf(PlayerMoreSubview.MAIN) }
@@ -865,6 +869,14 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     enabled = active && !sheetOpen && !pager.isScrollInProgress && visibleIndex == selected,
                     onClick = { showComments = true },
                 )
+                PlayerRailAction(
+                    text = "缓存",
+                    icon = AppIcons.Download,
+                    label = "缓存本剧",
+                    tag = "player_download",
+                    enabled = active && !sheetOpen,
+                    onClick = { showDownload = true },
+                )
             }
         }
 
@@ -1109,6 +1121,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 onSelectSpeed = model::setPlaybackSpeed,
                 onToggleBackgroundPlayback = { model.setBackgroundPlayback(!state.backgroundPlayback) },
                 onToggleAutoPlayNext = { model.setAutoPlayNext(!state.autoPlayNext) },
+                onOpenDownload = { showDownload = true },
                 onEnterPiP = {
                     if (!pip.enter()) Toast.makeText(context, "系统未允许小窗播放，可在系统设置中为本应用开启画中画", Toast.LENGTH_LONG).show()
                 },
@@ -1209,6 +1222,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     onSelectSpeed = model::setPlaybackSpeed,
                     onToggleBackgroundPlayback = { model.setBackgroundPlayback(!state.backgroundPlayback) },
                     onToggleAutoPlayNext = { model.setAutoPlayNext(!state.autoPlayNext) },
+                    onOpenDownload = { showDownload = true },
                     onEnterPiP = {
                         if (!pip.enter()) Toast.makeText(context, "系统未允许小窗播放，可在系统设置中为本应用开启画中画", Toast.LENGTH_LONG).show()
                     },
