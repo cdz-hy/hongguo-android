@@ -1062,6 +1062,84 @@ internal object AppIcons {
         }
     }
 
+    // ==================== 离线缓存与目录图标 ====================
+
+    val Download: ImageVector by lazy {
+        icon("Download") {
+            strokePath {
+                moveTo(12f, 4.2f)
+                lineTo(12f, 14.8f)
+                moveTo(8.1f, 11.2f)
+                lineTo(12f, 15.1f)
+                lineTo(15.9f, 11.2f)
+                moveTo(4.6f, 15.6f)
+                lineTo(4.6f, 17.4f)
+                arcTo(2.4f, 2.4f, 0f, false, false, 7.0f, 19.8f)
+                lineTo(17.0f, 19.8f)
+                arcTo(2.4f, 2.4f, 0f, false, false, 19.4f, 17.4f)
+                lineTo(19.4f, 15.6f)
+            }
+        }
+    }
+
+    val DownloadDone: ImageVector by lazy {
+        icon("DownloadDone") {
+            strokePath {
+                moveTo(6.2f, 10.6f)
+                lineTo(10.1f, 14.4f)
+                lineTo(17.8f, 6.7f)
+                moveTo(5.2f, 18.8f)
+                lineTo(18.8f, 18.8f)
+            }
+        }
+    }
+
+    val Folder: ImageVector by lazy {
+        icon("Folder") {
+            strokePath {
+                moveTo(3.6f, 7.4f)
+                arcTo(2.4f, 2.4f, 0f, false, true, 6.0f, 5.0f)
+                lineTo(9.4f, 5.0f)
+                quadTo(10.5f, 5.0f, 11.2f, 6.0f)
+                lineTo(12.2f, 7.3f)
+                arcTo(1.2f, 1.2f, 0f, false, false, 13.2f, 7.8f)
+                lineTo(18.0f, 7.8f)
+                arcTo(2.4f, 2.4f, 0f, false, true, 20.4f, 10.2f)
+                lineTo(20.4f, 16.8f)
+                arcTo(2.4f, 2.4f, 0f, false, true, 18.0f, 19.2f)
+                lineTo(6.0f, 19.2f)
+                arcTo(2.4f, 2.4f, 0f, false, true, 3.6f, 16.8f)
+                close()
+            }
+        }
+    }
+
+    val PauseCircle: ImageVector by lazy {
+        icon("PauseCircle") {
+            strokePath {
+                circle(12f, 12f, 8.6f)
+                moveTo(9.9f, 8.8f); lineTo(9.9f, 15.2f)
+                moveTo(14.1f, 8.8f); lineTo(14.1f, 15.2f)
+            }
+        }
+    }
+
+    val Wifi: ImageVector by lazy {
+        icon("Wifi") {
+            strokePath {
+                moveTo(4.2f, 9.6f)
+                arcTo(11.6f, 11.6f, 0f, false, true, 19.8f, 9.6f)
+                moveTo(7.2f, 12.8f)
+                arcTo(7.4f, 7.4f, 0f, false, true, 16.8f, 12.8f)
+                moveTo(10.1f, 15.9f)
+                arcTo(3.0f, 3.0f, 0f, false, true, 13.9f, 15.9f)
+            }
+            fillPath {
+                circle(12f, 18.8f, 1.35f)
+            }
+        }
+    }
+
     // ==================== 矢量构造辅助 ====================
 
     private fun icon(name: String, autoMirror: Boolean = false, block: ImageVector.Builder.() -> Unit): ImageVector =
