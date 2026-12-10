@@ -41,6 +41,7 @@ public final class Stream {
 
     private static final long CACHE_BYTES = 512L * 1024 * 1024;
     private static final long MAX_MEDIA_BYTES = CACHE_BYTES;
+    private static final long MAX_EXPORT_BYTES = 2L * 1024 * 1024 * 1024;
     private static final long MAX_MOOV_BYTES = 32L * 1024 * 1024;
     private static final Object CACHE_GUARD = new Object();
     private static final Map<String, Integer> PINS = new HashMap<>();
@@ -251,6 +252,260 @@ public final class Stream {
         }
     }
 
+    public static final class ExportResult {
+        public final String path;
+        public final String qualityLabel;
+        public final long sizeBytes;
+        public final double durationSeconds;
+
+        public ExportResult(String path, String qualityLabel, long sizeBytes, double durationSeconds) {
+            this.path = path;
+            this.qualityLabel = qualityLabel;
+            this.sizeBytes = sizeBytes;
+            this.durationSeconds = durationSeconds;
+        }
+    }
+
+    /**
+     * Resolves, downloads (with optional partial resume), decrypts and strips CENC into [outputTempFile]
+     * without touching or evicting the temporary 512 MiB stream-cache.
+     */
+    public static ExportResult exportDecrypted(
+            String vid,
+            String quality,
+            String seriesId,
+            Path outputTempFile,
+            Path partialEncryptedFile,
+            Progress progress
+    ) throws Exception {
+        if (vid == null || !vid.matches("[0-9]{1,30}")) {
+            throw new IllegalArgumentException("分集编号无效");
+        }
+        String q = qualityOf(quality);
+        checkCancelled(progress);
+        String cached = cachedPath(vid, q);
+        if (cached != null) {
+            Path cachedFile = Paths.get(cached);
+            try {
+                Path parent = outputTempFile.toAbsolutePath().normalize().getParent();
+                if (parent != null) Files.createDirectories(parent);
+                Path stage = Files.createTempFile(parent, "export-hit-", ".tmp");
+                try {
+                    copy(cachedFile, stage, progress);
+                    double duration = validateMp4AndDuration(stage, true, null);
+                    moveAtomically(stage, outputTempFile);
+                    long size = Files.size(outputTempFile);
+                    update(progress, "cached", size, size);
+                    String label = "best".equals(q) ? "" : q;
+                    return new ExportResult(outputTempFile.toAbsolutePath().normalize().toString(), label, size, duration);
+                } finally {
+                    deleteQuietly(stage);
+                }
+            } catch (IOException ignored) {
+                // Fall back to fresh network export if cached file raced with eviction.
+            }
+        }
+        update(progress, "resolving", 0, -1);
+        VideoTrack track = AppSource.fetch(vid, q, seriesId);
+        checkCancelled(progress);
+        if (track == null || track.url == null || track.url.isEmpty()) {
+            throw new IOException("暂时无法获取本集播放信息");
+        }
+        if (track.publicDurationSeconds != null) {
+            String guestHit = cachedPath(vid, q, track.publicDurationSeconds);
+            if (guestHit != null) {
+                Path cachedFile = Paths.get(guestHit);
+                try {
+                    Path parent = outputTempFile.toAbsolutePath().normalize().getParent();
+                    if (parent != null) Files.createDirectories(parent);
+                    Path stage = Files.createTempFile(parent, "export-hit-", ".tmp");
+                    try {
+                        copy(cachedFile, stage, progress);
+                        double duration = validateMp4AndDuration(stage, true, track.publicDurationSeconds);
+                        moveAtomically(stage, outputTempFile);
+                        long size = Files.size(outputTempFile);
+                        update(progress, "cached", size, size);
+                        String label = (track.definition == null || "?".equals(track.definition)) ? "" : track.definition;
+                        return new ExportResult(outputTempFile.toAbsolutePath().normalize().toString(), label, size, duration);
+                    } finally {
+                        deleteQuietly(stage);
+                    }
+                } catch (IOException ignored) { }
+            }
+        }
+        return exportTrack(track, outputTempFile, partialEncryptedFile, progress);
+    }
+
+    static ExportResult exportTrack(
+            VideoTrack track,
+            Path outputTempFile,
+            Path partialEncryptedFile,
+            Progress progress
+    ) throws Exception {
+        Path parent = outputTempFile.toAbsolutePath().normalize().getParent();
+        if (parent != null) Files.createDirectories(parent);
+        Path encrypted = partialEncryptedFile != null
+                ? partialEncryptedFile.toAbsolutePath().normalize()
+                : Files.createTempFile(parent, "export-enc-", ".tmp");
+        if (encrypted.getParent() != null) Files.createDirectories(encrypted.getParent());
+        Path raw = null;
+        Path playable = Files.createTempFile(parent, "export-play-", ".tmp");
+        boolean deleteEncryptedOnFinally = (partialEncryptedFile == null);
+        try {
+            downloadResumable(track.url, encrypted, progress, track.publicDurationSeconds != null);
+            checkCancelled(progress);
+            update(progress, "processing", 0, -1);
+            if (track.encrypt) {
+                raw = Files.createTempFile(parent, "export-raw-", ".tmp");
+                decryptSamples(track.spadeA, encrypted, raw, progress);
+                checkCancelled(progress);
+                if (!Mp4.stripEncryption(raw, playable)) {
+                    throw new IOException("本集媒体封装暂不支持，请尝试其他清晰度");
+                }
+            } else {
+                validateMp4AndDuration(encrypted, true, track.publicDurationSeconds);
+                copy(encrypted, playable, progress);
+            }
+            checkCancelled(progress);
+            double duration = validateMp4AndDuration(playable, true, track.publicDurationSeconds);
+            long size = Files.size(playable);
+            if (size <= 0 || size > MAX_EXPORT_BYTES) {
+                throw new IOException("本集视频文件大小异常");
+            }
+            moveAtomically(playable, outputTempFile);
+            deleteEncryptedOnFinally = true;
+            update(progress, "ready", size, size);
+            String label = (track.definition == null || "?".equals(track.definition)) ? "" : track.definition;
+            return new ExportResult(outputTempFile.toAbsolutePath().normalize().toString(), label, size, duration);
+        } finally {
+            if (deleteEncryptedOnFinally) deleteQuietly(encrypted);
+            deleteQuietly(raw);
+            deleteQuietly(playable);
+        }
+    }
+
+    private static long downloadResumable(String url, Path dest, Progress progress, boolean guest) throws IOException {
+        return downloadResumable(url, dest, progress, guest, true);
+    }
+
+    private static long downloadResumable(String url, Path dest, Progress progress, boolean guest, boolean allowResume) throws IOException {
+        checkCancelled(progress);
+        URI uri;
+        try { uri = URI.create(url); } catch (IllegalArgumentException e) {
+            throw new IOException("媒体地址无效");
+        }
+        if (!"https".equalsIgnoreCase(uri.getScheme()) && !"http".equalsIgnoreCase(uri.getScheme())) {
+            throw new IOException("媒体地址协议无效");
+        }
+        if (guest) ProgressiveMedia.trustedMediaUri(uri, false);
+        long existing = 0L;
+        if (allowResume && Files.isRegularFile(dest)) {
+            long sz = Files.size(dest);
+            if (sz > 0L && sz < MAX_EXPORT_BYTES) existing = sz;
+            else deleteQuietly(dest);
+        }
+        HttpURLConnection connection = null;
+        try {
+            int status;
+            for (int redirects = 0; ; redirects++) {
+                checkCancelled(progress);
+                connection = (HttpURLConnection) uri.toURL().openConnection();
+                connection.setInstanceFollowRedirects(!guest);
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(10000);
+                connection.setRequestProperty("User-Agent", "Mozilla/5.0");
+                connection.setRequestProperty("Accept-Encoding", "identity");
+                if (existing > 0L) {
+                    connection.setRequestProperty("Range", "bytes=" + existing + "-");
+                }
+                status = connection.getResponseCode();
+                if (!guest) break;
+                if (connection.getHeaderField("Retry-After") != null) throw new IOException("媒体服务要求稍后重试");
+                if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308) break;
+                String location = connection.getHeaderField("Location");
+                if (redirects >= 5 || location == null) throw new IOException("媒体重定向异常");
+                try { uri = ProgressiveMedia.trustedMediaUri(uri.resolve(location), true); }
+                catch (IllegalArgumentException invalid) { throw new IOException("媒体重定向异常"); }
+                connection.disconnect();
+            }
+            checkCancelled(progress);
+            if (existing > 0L && status == 416) {
+                connection.disconnect();
+                deleteQuietly(dest);
+                return downloadResumable(url, dest, progress, guest, false);
+            }
+            if (status != 200 && status != 206) {
+                throw new IOException("媒体下载失败（HTTP " + status + "）");
+            }
+            boolean appending = (existing > 0L && status == 206);
+            long total = -1L;
+            if (appending) {
+                String contentRange = connection.getHeaderField("Content-Range");
+                long[] parsed = parseContentRange(contentRange);
+                if (parsed == null || parsed[0] != existing) {
+                    appending = false;
+                    existing = 0L;
+                    deleteQuietly(dest);
+                } else {
+                    total = parsed[2] > 0 ? parsed[2] : (connection.getContentLengthLong() > 0 ? existing + connection.getContentLengthLong() : -1L);
+                }
+            }
+            if (!appending) {
+                existing = 0L;
+                total = connection.getContentLengthLong();
+            }
+            if (total > MAX_EXPORT_BYTES) throw new IOException("本集文件超出支持的大小限制");
+            update(progress, "downloading", existing, total > 0 ? total : -1);
+            long got = existing;
+            long lastProgress = 0;
+            java.nio.file.OpenOption[] openOpts = appending
+                    ? new java.nio.file.OpenOption[]{java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.APPEND}
+                    : new java.nio.file.OpenOption[]{java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING};
+            try (InputStream in = connection.getInputStream(); OutputStream target = Files.newOutputStream(dest, openOpts)) {
+                byte[] buffer = new byte[65536];
+                for (;;) {
+                    checkCancelled(progress);
+                    int n = in.read(buffer);
+                    if (n < 0) break;
+                    if (n == 0) continue;
+                    checkCancelled(progress);
+                    got += n;
+                    if (got > MAX_EXPORT_BYTES) throw new IOException("本集文件超出支持的大小限制");
+                    target.write(buffer, 0, n);
+                    long now = System.nanoTime();
+                    if (now - lastProgress > 100_000_000L) {
+                        update(progress, "downloading", got, total > 0 ? total : -1);
+                        lastProgress = now;
+                    }
+                }
+            }
+            checkCancelled(progress);
+            if (got == 0 || (total >= 0 && got != total)) throw new IOException("媒体下载不完整，请重试");
+            update(progress, "downloading", got, total > 0 ? total : got);
+            return got;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private static long[] parseContentRange(String header) {
+        if (header == null) return null;
+        String t = header.trim();
+        if (!t.startsWith("bytes ")) return null;
+        int dash = t.indexOf('-', 6);
+        int slash = t.indexOf('/', dash + 1);
+        if (dash <= 6 || slash <= dash) return null;
+        try {
+            long start = Long.parseLong(t.substring(6, dash).trim());
+            long end = Long.parseLong(t.substring(dash + 1, slash).trim());
+            String totalPart = t.substring(slash + 1).trim();
+            long total = "*".equals(totalPart) ? -1L : Long.parseLong(totalPart);
+            return new long[]{start, end, total};
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
     /** True streaming download, 64KB buffer. Interrupted/cancelled reads leave no cache entry. */
     public static long download(String url, Path dest) throws IOException {
         return download(url, dest, null, false);
@@ -449,6 +704,10 @@ public final class Stream {
     }
 
     private static void validateMp4(Path path, boolean requirePlain, Double publicDuration) throws IOException {
+        validateMp4AndDuration(path, requirePlain, publicDuration);
+    }
+
+    private static double validateMp4AndDuration(Path path, boolean requirePlain, Double publicDuration) throws IOException {
         try (RandomAccessFile file = new RandomAccessFile(path.toFile(), "r")) {
             long length = file.length();
             if (length < 24) throw new IOException("媒体文件无效");
@@ -490,6 +749,7 @@ public final class Stream {
                     }
                 }
             }
+            return analysis.movieDurationSeconds;
         } catch (IllegalArgumentException | IndexOutOfBoundsException e) {
             throw new IOException("媒体文件索引无效");
         }
