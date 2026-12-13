@@ -3,9 +3,14 @@
 .kotlin/
 **/build/
 /app/release/
+/dist/
 local.properties
 *.jks
 *.keystore
+*.pem
+*.pk8
+*.p12
+signing.properties
 *.hprof
 *.log
 *.apk

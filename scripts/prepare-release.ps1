@@ -1,6 +1,6 @@
 ﻿param(
     [string]$Apk = '',
-    [string]$OutputDirectory = '../dist',
+    [string]$OutputDirectory = 'dist',
     [string]$Repository = 'cdz-hy/hongguo-android',
     [switch]$SkipSigningPin
 )

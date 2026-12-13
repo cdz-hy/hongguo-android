@@ -61,7 +61,7 @@ pwsh -File scripts/prepare-release.ps1 -Apk app/build/outputs/apk/release/honggu
 
 （省略 `-Apk` 时，脚本会依次自动查找已构建的签名 Release APK、`app/release/*.apk` 或 Debug APK。）
 
-脚本会把以下规范化产物输出到项目上级的 `../dist/`：
+脚本会把以下规范化产物输出到项目根目录的 `dist/`：
 
 - `hongguo-lite-v<版本>.apk`：最终发布的安装包。
 - `hongguo-lite-v<版本>-source.zip`：由当前 Git `HEAD` 生成的对应完整源码包（遵循 GPL-3.0-only）。
