@@ -36,8 +36,6 @@ data class UpdateUiState(
     val error: String? = null,
     val status: String = "",
     val installPermissionRequired: Boolean = false,
-    val source: UpdateSource = UpdateSource.AUTO,
-    val activeSource: UpdateSource? = null,
     val automaticChecksEnabled: Boolean = true,
     val betaUpdatesEnabled: Boolean = false,
     val updateIsBeta: Boolean = false,
@@ -46,34 +44,31 @@ data class UpdateUiState(
 class UpdateViewModel internal constructor(
     application: Application,
     private val preferences: SharedPreferences,
-    private val checkManifest: suspend (UpdateSource, (UpdateSource) -> Unit) -> AppUpdate,
+    private val checkManifest: suspend () -> AppUpdate,
     private val installedVersionCode: Long = BuildConfig.VERSION_CODE.toLong(),
     private val deviceSdk: Int = Build.VERSION.SDK_INT,
-    private val downloadApk: (suspend (AppUpdate, UpdateSource, (UpdateSource) -> Unit, (Long, Long) -> Unit) -> File)? = null,
+    private val downloadApk: (suspend (AppUpdate, (Long, Long) -> Unit) -> File)? = null,
     private val canInstallPackages: (() -> Boolean)? = null,
     private val createInstallerIntent: ((File) -> Intent)? = null,
     private val createPermissionIntent: (() -> Intent)? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val checkBetaManifest: suspend (UpdateSource, (UpdateSource) -> Unit) -> AppUpdate? = { _, _ -> null },
+    private val checkBetaManifest: suspend () -> AppUpdate? = { null },
     private val autoCheckDelayMs: Long = 0L,
 ) : AndroidViewModel(application) {
     constructor(application: Application) : this(
         application,
         application.getSharedPreferences("app_updates", 0),
-        { source, onSource ->
-            UpdateRepository().check(BuildConfig.UPDATE_MANIFEST_URL, BuildConfig.UPDATE_REPOSITORY, source, onSource)
+        {
+            UpdateRepository().check(BuildConfig.UPDATE_MANIFEST_URL, BuildConfig.UPDATE_REPOSITORY)
         },
-        checkBetaManifest = { source, onSource ->
-            UpdateRepository().checkBeta(BuildConfig.UPDATE_REPOSITORY, source, onSource)
+        checkBetaManifest = {
+            UpdateRepository().checkBeta(BuildConfig.UPDATE_REPOSITORY)
         },
         autoCheckDelayMs = STARTUP_AUTO_CHECK_DELAY_MS,
     )
 
     private val installer = UpdateInstaller(application)
     private val mutableState = MutableStateFlow(UpdateUiState(
-        source = runCatching {
-            UpdateSource.valueOf(preferences.getString("source", UpdateSource.AUTO.name).orEmpty())
-        }.getOrDefault(UpdateSource.AUTO),
         automaticChecksEnabled = preferences.getBoolean("automatic_checks", true),
         betaUpdatesEnabled = preferences.getBoolean("beta_updates", false),
     ))
@@ -139,7 +134,7 @@ class UpdateViewModel internal constructor(
             mutableState.update {
                 it.copy(visible = false, update = null, updateIsBeta = false, downloadedFile = null,
                     downloadProgress = null, pendingAutoInstall = false, installPermissionRequired = false,
-                    notice = null, error = null, status = "", activeSource = null)
+                    notice = null, error = null, status = "")
             }
         }
     }
@@ -175,23 +170,10 @@ class UpdateViewModel internal constructor(
         check(true)
     }
 
-    fun selectSource(source: UpdateSource) {
-        if (state.value.downloading || installJob?.isActive == true || source == state.value.source) return
-        val recheck = state.value.checking || state.value.update == null
-        ++checkVersion
-        delayedAutoCheckJob?.cancel()
-        checkingJob?.cancel()
-        preferences.edit().putString("source", source.name).apply()
-        mutableState.update { it.copy(source = source, activeSource = null, checking = false, error = null,
-            status = "已选择${source.label}") }
-        if (recheck) check(true)
-    }
-
     private fun check(manual: Boolean) {
         delayedAutoCheckJob?.cancel()
         if (state.value.checking) {
-            // A manual tap makes the already-running startup request visible. Do not cancel
-            // and race another identical request, or lose the manual result behind a silent one.
+            // A manual tap promotes the active startup request so it is neither duplicated nor discarded.
             if (manual) {
                 checkWasRequestedManually = true
                 mutableState.update { it.copy(visible = true) }
@@ -200,24 +182,15 @@ class UpdateViewModel internal constructor(
         }
         checkingJob?.cancel()
         val version = ++checkVersion
-        val source = state.value.source
         val includeBeta = state.value.betaUpdatesEnabled
         checkWasRequestedManually = manual
         mutableState.update { it.copy(visible = manual, checking = true, update = null, updateIsBeta = false,
             downloadedFile = null, pendingAutoInstall = false, backgroundDownloading = false,
-            error = null, status = "正在检查更新…", installPermissionRequired = false, activeSource = null) }
+            error = null, status = "正在从 GitHub Releases 检查更新…", installPermissionRequired = false) }
         checkingJob = viewModelScope.launch {
             try {
-                var betaSource: UpdateSource? = null
-                val betaRequest = if (includeBeta) async {
-                    updateCheckResult { checkBetaManifest(source) { betaSource = it } }
-                } else null
-                val stableResult = updateCheckResult {
-                    checkManifest(source) { active ->
-                        if (version == checkVersion) mutableState.update { it.copy(activeSource = active,
-                            status = "正在通过${active.label}检查更新…") }
-                    }
-                }
+                val betaRequest = if (includeBeta) async { updateCheckResult { checkBetaManifest() } } else null
+                val stableResult = updateCheckResult { checkManifest() }
                 val betaResult = betaRequest?.await()
                 if (version != checkVersion) return@launch
                 val stable = stableResult.getOrNull()
@@ -231,7 +204,6 @@ class UpdateViewModel internal constructor(
                 val supported = update.minSdk <= deviceSdk
                 mutableState.update { it.copy(visible = checkWasRequestedManually || (newer && supported), checking = false,
                     update = update.takeIf { newer && supported }, updateIsBeta = useBeta,
-                    activeSource = if (useBeta) betaSource else it.activeSource,
                     status = when {
                         !newer && betaResult?.isFailure == true -> "当前已是最新正式版本，暂时无法检查 Beta 更新"
                         !newer -> "当前已是最新版本（${BuildConfig.VERSION_NAME}）"
@@ -286,7 +258,6 @@ class UpdateViewModel internal constructor(
             return
         }
         val version = ++downloadVersion
-        val source = state.value.source
         downloadJob?.cancel()
         mutableState.update {
             it.copy(
@@ -304,14 +275,6 @@ class UpdateViewModel internal constructor(
         }
         downloadJob = viewModelScope.launch {
             try {
-                val onSource: (UpdateSource) -> Unit = { active ->
-                    if (version == downloadVersion) mutableState.update {
-                        it.copy(
-                            activeSource = active,
-                            status = "正在通过${active.label}下载更新…",
-                        )
-                    }
-                }
                 val onProgress: (Long, Long) -> Unit = { done, total ->
                     if (version == downloadVersion) mutableState.update {
                         it.copy(
@@ -319,8 +282,8 @@ class UpdateViewModel internal constructor(
                         )
                     }
                 }
-                val file = downloadApk?.invoke(update, source, onSource, onProgress)
-                    ?: installer.download(update, source, onSource = onSource, onProgress = onProgress)
+                val file = downloadApk?.invoke(update, onProgress)
+                    ?: installer.download(update, onProgress = onProgress)
                 if (version != downloadVersion) return@launch
                 val allowed = hasInstallPermission()
                 mutableState.update {
@@ -492,12 +455,12 @@ private suspend fun <T> updateCheckResult(check: suspend () -> T): Result<T> = t
 private fun updateFailure(error: Throwable): String {
     val causes = generateSequence(error) { it.cause }.take(6).toList()
     return when {
-        causes.any { it.message == "UPDATE_CHECK_TIMEOUT" } -> "当前线路连接超时，可切换加速线路后重试。"
+        causes.any { it.message == "UPDATE_CHECK_TIMEOUT" } -> "连接 GitHub 更新服务超时，请检查网络后重试。"
         causes.any { it.message.orEmpty().startsWith("UPDATE_MANIFEST_") || it.message.orEmpty().startsWith("UPDATE_APK_") } ->
-            "更新信息校验失败，请切换线路或稍后重试。"
-        causes.any { it.message.orEmpty().startsWith("UPDATE_CHECK_") } -> "更新线路暂不可用，请切换其他线路或稍后重试。"
+            "更新信息校验失败，请稍后重试。"
+        causes.any { it.message.orEmpty().startsWith("UPDATE_CHECK_") } -> "GitHub 更新服务暂不可用，请稍后重试。"
         causes.any { it is SocketTimeoutException } -> "连接超时，请检查网络后重试。"
-        causes.any { it is UnknownHostException || it is SSLException } -> "无法连接更新服务，请检查网络或稍后重试。"
+        causes.any { it is UnknownHostException || it is SSLException } -> "无法连接 GitHub 更新服务，请检查网络或稍后重试。"
         else -> {
             val message = error.message.orEmpty()
             if (message.isNotBlank() && message.length <= 120 && !message.contains(Regex("https?://|[?&](token|sig|key)=", RegexOption.IGNORE_CASE))) message

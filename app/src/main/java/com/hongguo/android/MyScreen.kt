@@ -610,7 +610,7 @@ private fun MyMainMenuCard(
                             updateState.downloading -> if (pct != null) "后台下载更新中 $pct%" else "后台下载更新中…"
                             updateState.downloadedFile != null && update != null -> "v${update.versionName} 已下载就绪 · 点此安装"
                             update != null -> "发现新版本 v${update.versionName} · 版本与许可"
-                            else -> "红果独立版 v${BuildConfig.VERSION_NAME} · 检查更新"
+                            else -> "红果轻享版 v${BuildConfig.VERSION_NAME} · 检查更新"
                         },
                         color = Muted,
                         fontSize = 12.sp,
@@ -1289,7 +1289,7 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                     onSelect = model::setLandscapeHorizontalGesture,
                 )
                 Text(
-                    text = "长按画面可临时加速，松手恢复。",
+                    text = "长按画面可临时加速，下滑可锁定或解除倍速。",
                     color = Muted,
                     fontSize = 12.sp,
                     lineHeight = 19.sp,
@@ -1809,11 +1809,16 @@ internal fun AboutSoftwareScreen(
                     Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(34.dp))
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("红果独立版", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("红果轻享版", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text(
                         text = "Android ${BuildConfig.VERSION_NAME}（Build ${BuildConfig.VERSION_CODE}）",
                         color = Muted,
                         fontSize = 12.sp,
+                    )
+                    Text(
+                        text = "绿色纯净版 · Kotlin 原生 · 支持手机/TV 与离线缓存",
+                        color = Muted,
+                        fontSize = 11.sp,
                     )
                 }
             }
@@ -1922,34 +1927,6 @@ internal fun AboutSoftwareScreen(
                     tag = "settings_beta_updates",
                     onChange = updateModel::setBetaUpdatesEnabled,
                 )
-
-                HorizontalDivider(
-                    color = Line.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("about_update_source")
-                        .clickable(enabled = !updateState.downloading) {
-                            val entries = UpdateSource.entries
-                            val next = entries[(entries.indexOf(updateState.source) + 1) % entries.size]
-                            updateModel.selectSource(next)
-                        }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("更新线路", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(updateState.source.label, color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Icon(AppIcons.ChevronRight, null, Modifier.size(16.dp), tint = Muted)
-                    }
-                }
             }
         }
         Surface(
@@ -1974,8 +1951,29 @@ internal fun AboutSoftwareScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text("开源项目与发布页", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text("当前开源仓库", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     Text(BuildConfig.UPDATE_REPOSITORY, color = Muted, fontSize = 12.sp)
+                }
+                HorizontalDivider(
+                    color = Line.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/OOIUa/hongguo-android")),
+                                )
+                            }
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("原上游项目", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text("OOIUa/hongguo-android", color = Muted, fontSize = 12.sp)
                 }
                 HorizontalDivider(
                     color = Line.copy(alpha = 0.55f),
@@ -1992,6 +1990,21 @@ internal fun AboutSoftwareScreen(
                     Text("GPL-3.0-only", color = Muted, fontSize = 12.sp)
                 }
             }
+        }
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Canvas,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, Line, RoundedCornerShape(16.dp)),
+        ) {
+            Text(
+                text = "本应用基于原开源项目 OOIUa/hongguo-android 进行本地化优化与功能完善，严格遵循原仓库的 GPL-3.0-only 开源协议与第三方许可。所有请求、媒体处理与缓存均在本机完成，仅供学习交流与自用，请遵守法律法规与互联网道德，支持正版内容。",
+                color = Muted,
+                fontSize = 12.sp,
+                lineHeight = 19.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+            )
         }
     }
 }

@@ -46,8 +46,6 @@ class UpdateInstaller(context: Context) {
 
     suspend fun download(
         update: AppUpdate,
-        source: UpdateSource = UpdateSource.AUTO,
-        onSource: (UpdateSource) -> Unit = {},
         onProgress: (Long, Long) -> Unit,
     ): File {
         val coroutine = currentCoroutineContext()
@@ -63,7 +61,7 @@ class UpdateInstaller(context: Context) {
                     locked = FILE_LOCK.tryLock(200, TimeUnit.MILLISECONDS)
                     checkCancelled()
                 }
-                downloadBlocking(update, source, onSource, onProgress, checkCancelled)
+                downloadBlocking(update, onProgress, checkCancelled)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: InterruptedException) {
@@ -80,13 +78,11 @@ class UpdateInstaller(context: Context) {
 
     private fun downloadBlocking(
         update: AppUpdate,
-        source: UpdateSource,
-        onSource: (UpdateSource) -> Unit,
         onProgress: (Long, Long) -> Unit,
         checkCancelled: () -> Unit,
     ): File {
         UpdateArtifactChecks.validateMetadata(update.sizeBytes, update.sha256)
-        val routes = try { UpdateSources.routes(update.apkUrl, source) }
+        try { UpdateSources.checkedReleaseUri(update.apkUrl) }
         catch (_: IllegalArgumentException) { throw UpdateInstallException("更新下载地址无效") }
         validateUpdateVersion(update)
         val directory = updatesDirectory()
@@ -120,7 +116,7 @@ class UpdateInstaller(context: Context) {
                 throw error
             }
         }
-        UpdateApkDownloader().download(routes, partial, update.sizeBytes, update.sha256, onSource, onProgress, checkCancelled)
+        UpdateApkDownloader().download(update.apkUrl, partial, update.sizeBytes, update.sha256, onProgress, checkCancelled)
         try {
             validateArchive(partial, update)
         } catch (error: UpdateInstallException) {
@@ -281,41 +277,6 @@ internal object UpdateArtifactChecks {
             val value = byte.toInt() and 0xff
             append(alphabet[value ushr 4]); append(alphabet[value and 15])
         } }
-    }
-}
-
-/** Only explicitly retryable network/content failures move to a different route. */
-internal class RetryUpdateRoute(val failure: Exception) : Exception("Update route failed")
-
-/** Pure blocking seam; the caller already runs inside cancellable Dispatchers.IO. */
-internal object UpdateRouteExecutor {
-    fun <T> execute(
-        routes: List<UpdateRoute>,
-        checkCancelled: () -> Unit = {},
-        onRoute: (UpdateRoute) -> Unit = {},
-        attempt: (UpdateRoute) -> T,
-    ): T {
-        var lastFailure: Exception? = null
-        for (route in routes) {
-            checkCancelled()
-            onRoute(route)
-            checkCancelled()
-            try {
-                val result = attempt(route)
-                checkCancelled()
-                return result
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (retry: RetryUpdateRoute) {
-                checkCancelled()
-                if (retry.failure is CancellationException) throw retry.failure
-                if (retry.failure is InterruptedIOException && retry.failure !is SocketTimeoutException) {
-                    throw CancellationException("更新下载已取消")
-                }
-                lastFailure = retry.failure
-            }
-        }
-        throw lastFailure ?: UpdateInstallException("没有可用的更新下载线路")
     }
 }
 

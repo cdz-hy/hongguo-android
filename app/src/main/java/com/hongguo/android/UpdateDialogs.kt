@@ -4,10 +4,8 @@ import android.app.Activity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,8 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -51,7 +47,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
@@ -104,14 +99,6 @@ internal fun parseUpdateNotes(raw: String): List<ReleaseNoteSection> {
     return sections
 }
 
-private fun updateSourceShortLabel(source: UpdateSource): String = when (source) {
-    UpdateSource.AUTO -> "自动"
-    UpdateSource.DIRECT -> "直连"
-    UpdateSource.PROXY_PRIMARY -> "加速1"
-    UpdateSource.PROXY_BACKUP -> "加速2"
-    UpdateSource.PROXY_MONLOR -> "加速3"
-}
-
 /** Installation and download remain owned by the update model, including return from Settings. */
 @Composable
 internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activity: Activity, deferred: Boolean = false) {
@@ -132,8 +119,6 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
     if (!state.visible || deferred) return
 
     var showErrorDetails by rememberSaveable(state.error) { mutableStateOf(false) }
-    var routePickerExpanded by rememberSaveable { mutableStateOf(false) }
-    val showRouteBar = routePickerExpanded || state.error != null || (state.update == null && !state.downloading)
     val update = state.update
     val screenHeight = LocalConfiguration.current.screenHeightDp
     val bodyMaxHeight = (screenHeight * 0.48f).coerceIn(140f, 380f).dp
@@ -221,7 +206,7 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                 }
                             }
                             Text(
-                                text = "当前 v${BuildConfig.VERSION_NAME} · 红果独立版 Android",
+                                text = "当前 v${BuildConfig.VERSION_NAME} · 红果轻享版 Android",
                                 color = Muted,
                                 fontSize = 12.sp,
                             )
@@ -244,7 +229,7 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                         }
                     }
 
-                    // 3-Column Meta Pills Strip
+                    // 2-Column Meta Pills Strip
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -254,95 +239,12 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                             value = if (update != null && update.sizeBytes > 0) updateSize(update.sizeBytes) else "—",
                             modifier = Modifier.weight(1f),
                         )
-                        val routeActive = showRouteBar
-                        val pillShape = RoundedCornerShape(14.dp)
-                        Surface(
-                            shape = pillShape,
-                            color = if (routeActive) SoftOrange else Canvas,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(pillShape)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (routeActive) AccentBorder else Color.Transparent,
-                                    shape = pillShape,
-                                )
-                                .testTag("update_route_toggle")
-                                .clickable(enabled = !state.downloading) { routePickerExpanded = !routePickerExpanded },
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text("线路 ▾", color = if (routeActive) AccentInk else Muted, fontSize = 11.sp)
-                                Text(
-                                    text = updateSourceShortLabel(state.source),
-                                    color = if (routeActive) AccentInk else Ink,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
                         UpdateMetaPill(
                             label = "校验",
                             value = if (state.downloadedFile != null) "通过 ✓" else "SHA-256",
                             valueColor = if (state.downloadedFile != null) StatusOk else Ink,
                             modifier = Modifier.weight(1f),
                         )
-                    }
-
-                    // Expandable route picker
-                    AnimatedVisibility(
-                        visible = showRouteBar,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut(),
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Cream)
-                                    .padding(4.dp)
-                                    .selectableGroup(),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                UpdateSource.entries.forEach { source ->
-                                    val selected = state.source == source
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 36.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(if (selected) CardSurface else Color.Transparent)
-                                            .selectable(
-                                                selected = selected,
-                                                enabled = !state.downloading,
-                                                role = Role.RadioButton,
-                                            ) {
-                                                model.selectSource(source)
-                                                routePickerExpanded = false
-                                            }
-                                            .testTag("update_source_${source.name.lowercase(Locale.ROOT)}"),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = updateSourceShortLabel(source),
-                                            color = if (selected) AccentInk else Muted,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
-                            }
-                            val routeHint = state.activeSource?.let { "当前命中：${it.label}" }
-                                ?: if (state.source == UpdateSource.AUTO) "直连失败时依次尝试加速线路" else "已指定 ${state.source.label}"
-                            Text(routeHint, color = Muted, fontSize = 11.sp)
-                        }
                     }
 
                     // Scrollable body: checking / changelog / status / permission / error
@@ -369,7 +271,7 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                 ) {
                                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp, color = Orange)
                                     Text(
-                                        text = "正在通过${(state.activeSource ?: state.source).label}检查版本…",
+                                        text = "正在从 GitHub Releases 检查版本…",
                                         color = Ink,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Medium,
@@ -481,7 +383,6 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                         }
 
                         if (state.error != null) {
-                            val fallbackSource = UpdateSources.nextProxy(state.source)
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = StatusWarnSoft,
@@ -497,7 +398,7 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                     ) {
                                         Icon(AppIcons.ErrorOutline, null, Modifier.size(16.dp), tint = StatusWarn)
                                         Text(
-                                            text = state.status.ifBlank { "当前线路暂时无法完成更新" },
+                                            text = state.status.ifBlank { "暂时无法完成更新" },
                                             color = StatusWarn,
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -507,24 +408,6 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = StatusWarn,
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .clickable {
-                                                    model.selectSource(fallbackSource)
-                                                    if (update != null) model.downloadUpdate()
-                                                },
-                                        ) {
-                                            Text(
-                                                text = "改用${fallbackSource.label}重试",
-                                                color = Color.White,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                            )
-                                        }
                                         Text(
                                             text = if (showErrorDetails) "收起详情" else "查看详情",
                                             color = StatusWarn,
@@ -625,7 +508,7 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                     onClick = model::minimizeToBackground,
                                 )
                                 Text(
-                                    text = "当前命中：${(state.activeSource ?: state.source).label} · 完成后自动校验并安装",
+                                    text = "来自 GitHub Releases · 完成后自动校验并安装",
                                     color = Muted,
                                     fontSize = 11.sp,
                                     textAlign = TextAlign.Center,

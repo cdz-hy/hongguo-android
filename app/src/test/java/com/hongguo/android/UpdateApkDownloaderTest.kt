@@ -18,7 +18,7 @@ import java.security.MessageDigest
 class UpdateApkDownloaderTest {
     @get:Rule val folder = TemporaryFolder()
 
-    private val apkUrl = "https://github.com/example/project/releases/download/v1/app.apk"
+    private val apkUrl = "https://github.com/cdz-hy/hongguo-android/releases/download/v0.10.0/app.apk"
     private val apk = ByteArray(1024) { (it % 251).toByte() }.apply {
         byteArrayOf(0x50, 0x4b, 0x03, 0x04).copyInto(this)
     }
@@ -28,45 +28,6 @@ class UpdateApkDownloaderTest {
     private val tail = apk.copyOfRange(prefix.size, apk.size)
     private val range = "bytes=${prefix.size}-"
     private val contentRange = "bytes ${prefix.size}-${apk.lastIndex}/${apk.size}"
-
-    @Test fun automaticFallbackResumesTruncatedBodyAndForwardsRangeAfterRedirect() {
-        val file = folder.newFile()
-        val progress = mutableListOf<Long>()
-        val sources = mutableListOf<UpdateSource>()
-        val transport = Transport(
-            Response(200, prefix, length = size),
-            Response(302, headers = mapOf("Location" to "https://release-assets.githubusercontent.com/assets/app.apk")),
-            partial(),
-        )
-
-        transport.downloader.download(
-            UpdateSources.routes(apkUrl, UpdateSource.AUTO),
-            file,
-            size,
-            digest,
-            onSource = { sources += it },
-            onProgress = { done, _ -> progress += done },
-        )
-
-        assertEquals(listOf(UpdateSource.DIRECT, UpdateSource.PROXY_PRIMARY), sources)
-        assertEquals(listOf("github.com", "gh-proxy.com", "release-assets.githubusercontent.com"), transport.hosts)
-        assertEquals(listOf(null, range, range), transport.ranges)
-        assertTrue(progress.contains(prefix.size.toLong()))
-        assertEquals(progress.sorted(), progress)
-        assertTrue(transport.calls.all { it.closed })
-        assertArrayEquals(apk, file.readBytes())
-    }
-
-    @Test fun autoModeCarriesPartialToMonlorAfterOtherProxiesFail() {
-        val file = folder.newFile()
-        val transport = Transport(Response(200, prefix, length = size), Response(503), Response(503), partial())
-
-        transport.downloader.download(UpdateSources.routes(apkUrl, UpdateSource.AUTO), file, size, digest)
-
-        assertEquals(listOf("github.com", "gh-proxy.com", "ghfast.top", "gh.monlor.com"), transport.hosts)
-        assertEquals(listOf(null, range, range, range), transport.ranges)
-        assertArrayEquals(apk, file.readBytes())
-    }
 
     @Test fun laterDownloadResumesPrefixAlreadyOnDisk() {
         val file = folder.newFile().apply { writeBytes(prefix) }
@@ -78,14 +39,28 @@ class UpdateApkDownloaderTest {
         assertArrayEquals(apk, file.readBytes())
     }
 
-    @Test fun manualSourceRetriesATruncatedBodyOnTheSameRoute() {
+    @Test fun retriesTruncatedBodyAndForwardsRangeAfterRedirect() {
         val file = folder.newFile()
-        val transport = Transport(Response(200, prefix, length = size), partial())
+        val progress = mutableListOf<Long>()
+        val transport = Transport(
+            Response(200, prefix, length = size),
+            Response(302, headers = mapOf("Location" to "https://release-assets.githubusercontent.com/assets/app.apk")),
+            partial(),
+        )
 
-        transport.download(file)
+        transport.downloader.download(
+            apkUrl,
+            file,
+            size,
+            digest,
+            onProgress = { done, _ -> progress += done },
+        )
 
-        assertEquals(listOf("github.com", "github.com"), transport.hosts)
-        assertEquals(listOf(null, range), transport.ranges)
+        assertEquals(listOf("github.com", "github.com", "release-assets.githubusercontent.com"), transport.hosts)
+        assertEquals(listOf(null, range, range), transport.ranges)
+        assertTrue(progress.contains(prefix.size.toLong()))
+        assertEquals(progress.sorted(), progress)
+        assertTrue(transport.calls.all { it.closed })
         assertArrayEquals(apk, file.readBytes())
     }
 
@@ -126,7 +101,7 @@ class UpdateApkDownloaderTest {
         }
     }
 
-    @Test fun incorrectResumedHashRestartsOnTheSameSource() {
+    @Test fun incorrectResumedHashRestartsCleanly() {
         val corruptPrefix = prefix.copyOf().apply { this[12] = (this[12].toInt() xor 1).toByte() }
         val file = folder.newFile().apply { writeBytes(corruptPrefix) }
         val transport = Transport(partial(), Response(200, apk))
@@ -147,26 +122,13 @@ class UpdateApkDownloaderTest {
         assertFalse(file.exists() && file.length() > 0)
     }
 
-    @Test fun automaticModeDiscardsInvalidFullResponsesBeforeSwitchingSources() {
-        val file = folder.newFile()
-        val invalidHeader = ByteArray(apk.size) { '<'.code.toByte() }
-        val invalidHash = apk.copyOf().apply { this[12] = (this[12].toInt() xor 1).toByte() }
-        val transport = Transport(Response(200, invalidHeader), Response(200, invalidHash), Response(200, apk))
-
-        transport.downloader.download(UpdateSources.routes(apkUrl, UpdateSource.AUTO), file, size, digest)
-
-        assertEquals(listOf("github.com", "gh-proxy.com", "ghfast.top"), transport.hosts)
-        assertEquals(listOf(null, null, null), transport.ranges)
-        assertArrayEquals(apk, file.readBytes())
-    }
-
-    @Test fun cancellationKeepsWrittenBytesAndStopsBeforeFallback() {
+    @Test fun cancellationKeepsWrittenBytesAndStopsImmediately() {
         val file = folder.newFile()
         val transport = Transport(Response(200, prefix, length = size))
 
         val exception = runCatching {
             transport.downloader.download(
-                UpdateSources.routes(apkUrl, UpdateSource.AUTO),
+                apkUrl,
                 file,
                 size,
                 digest,
@@ -209,7 +171,7 @@ class UpdateApkDownloaderTest {
         val ranges: List<String?> get() = calls.map { it.getRequestProperty("Range") }
 
         fun download(file: File) {
-            downloader.download(UpdateSources.routes(apkUrl, UpdateSource.DIRECT), file, size, digest)
+            downloader.download(apkUrl, file, size, digest)
         }
     }
 

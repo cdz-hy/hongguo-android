@@ -19,52 +19,43 @@ import java.time.Instant
 import java.time.format.DateTimeParseException
 import javax.net.ssl.HttpsURLConnection
 
-/** Anonymous GitHub update metadata. Routing changes transport; manifests and APKs stay canonical. */
+/** Anonymous GitHub release metadata checker targeting the configured repository directly. */
 class UpdateRepository internal constructor(private val connectionFactory: (URI) -> HttpsURLConnection) {
     constructor() : this({ uri -> uri.toURL().openConnection() as HttpsURLConnection })
 
     suspend fun check(
         manifestUrl: String,
         expectedRepository: String,
-        source: UpdateSource = UpdateSource.AUTO,
-        onSource: (UpdateSource) -> Unit = {},
-    ): AppUpdate = checkManifest(manifestUrl, expectedRepository, source, onSource)
+    ): AppUpdate = checkManifest(manifestUrl, expectedRepository)
 
-    suspend fun checkBeta(
-        repository: String,
-        source: UpdateSource,
-        onSource: (UpdateSource) -> Unit,
-    ): AppUpdate? {
-        val routes = UpdateSources.betaReleaseListRoutes(repository, source)
-        val tag = checkRoutes(routes, onSource) { route, ensureNotCancelled ->
-            // These URLs are generated for the exact releases API endpoint and may not redirect.
+    suspend fun checkBeta(repository: String): AppUpdate? {
+        val apiUrl = UpdateSources.betaReleaseListUrl(repository)
+        val tag = executeIo { ensureNotCancelled ->
+            // Releases API URLs are fixed endpoints and must not follow redirects.
             val json = fetch(
-                URI(route.url), route.source, maxBytes = 512 * 1024,
+                URI(apiUrl), maxBytes = 512 * 1024,
                 followRedirects = false, ensureNotCancelled = ensureNotCancelled,
             )
             newestBetaTag(json)
         } ?: return null
         val manifestUrl = "https://github.com/$repository/releases/download/$tag/update.json"
-        return checkManifest(manifestUrl, repository, source, onSource, expectedTag = tag)
+        return checkManifest(manifestUrl, repository, expectedTag = tag)
     }
 
     private suspend fun checkManifest(
         manifestUrl: String,
         expectedRepository: String,
-        source: UpdateSource,
-        onSource: (UpdateSource) -> Unit,
         expectedTag: String? = null,
     ): AppUpdate {
         UpdateManifestCodec.validatedRepository(expectedRepository)
-        val routes = try { UpdateSources.routes(manifestUrl, source) }
+        val uri = try { UpdateSources.checkedReleaseUri(manifestUrl) }
         catch (_: IllegalArgumentException) { throw IOException("UPDATE_CHECK_URL_INVALID") }
-        if (!URI(manifestUrl).path.orEmpty().startsWith("/$expectedRepository/releases/", ignoreCase = true)) {
+        if (!uri.path.orEmpty().startsWith("/$expectedRepository/releases/", ignoreCase = true)) {
             throw IOException("UPDATE_CHECK_URL_INVALID")
         }
-        return checkRoutes(routes, onSource) { route, ensureNotCancelled ->
-            val json = fetch(transportUri(route.url), route.source, ensureNotCancelled = ensureNotCancelled)
+        return executeIo { ensureNotCancelled ->
+            val json = fetch(uri, ensureNotCancelled = ensureNotCancelled)
             ensureNotCancelled()
-            // HTML, damaged metadata and a wrong-repository APK all fail this route too.
             val update = UpdateManifestCodec.parse(json, expectedRepository)
             if (expectedTag != null && !URI(update.apkUrl).path.startsWith("/$expectedRepository/releases/download/$expectedTag/")) {
                 throw IOException("UPDATE_BETA_APK_TAG_MISMATCH")
@@ -73,11 +64,7 @@ class UpdateRepository internal constructor(private val connectionFactory: (URI)
         }
     }
 
-    private suspend fun <T> checkRoutes(
-        routes: List<UpdateRoute>,
-        onSource: (UpdateSource) -> Unit,
-        load: (UpdateRoute, () -> Unit) -> T,
-    ): T {
+    private suspend fun <T> executeIo(load: (() -> Unit) -> T): T {
         val context = currentCoroutineContext()
         context.ensureActive()
         return runInterruptible(Dispatchers.IO) {
@@ -85,26 +72,19 @@ class UpdateRepository internal constructor(private val connectionFactory: (URI)
                 context.ensureActive()
                 cancelled()
             }
-            var lastError: IOException? = null
-            for (route in routes) {
-                ensureNotCancelled()
-                onSource(route.source)
-                ensureNotCancelled()
-                try {
-                    return@runInterruptible load(route, ensureNotCancelled)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: InterruptedIOException) {
-                    // An interrupted read can clear the thread flag; never treat it as a failed line.
-                    context.ensureActive()
-                    throw InterruptedIOException("UPDATE_CHECK_CANCELLED")
-                } catch (error: Exception) {
-                    ensureNotCancelled()
-                    lastError = safeFailure(error)
-                }
-            }
             ensureNotCancelled()
-            throw (lastError ?: IOException("UPDATE_CHECK_NO_SOURCE"))
+            try {
+                load(ensureNotCancelled)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: InterruptedIOException) {
+                // An interrupted read can clear the thread flag; surface cancellation consistently.
+                context.ensureActive()
+                throw InterruptedIOException("UPDATE_CHECK_CANCELLED")
+            } catch (error: Exception) {
+                ensureNotCancelled()
+                throw safeFailure(error)
+            }
         }
     }
 
@@ -132,24 +112,22 @@ class UpdateRepository internal constructor(private val connectionFactory: (URI)
 
     private fun fetch(
         initialUri: URI,
-        source: UpdateSource,
         maxBytes: Int = UpdateManifestCodec.MAX_MANIFEST_BYTES,
         followRedirects: Boolean = true,
         ensureNotCancelled: () -> Unit,
     ): String {
         var uri = initialUri
-        val direct = source == UpdateSource.DIRECT
-        val budgetMillis = if (direct) 8_000L else 15_000L
-        val connectLimit = if (direct) 3_000 else 5_000
-        val readLimit = if (direct) 4_000 else 7_000
+        val budgetMillis = 12_000L
+        val connectLimit = 5_000
+        val readLimit = 7_000
         val deadline = System.nanoTime() + budgetMillis * 1_000_000L
         repeat(6) { redirects ->
             ensureNotCancelled()
             val connection = try { connectionFactory(uri) }
             catch (error: CancellationException) { throw error }
-            catch (error: SocketTimeoutException) { ensureNotCancelled(); throw IOException("UPDATE_CHECK_TIMEOUT") }
-            catch (error: InterruptedIOException) { throw InterruptedIOException("UPDATE_CHECK_CANCELLED") }
-            catch (error: InterruptedException) {
+            catch (_: SocketTimeoutException) { ensureNotCancelled(); throw IOException("UPDATE_CHECK_TIMEOUT") }
+            catch (_: InterruptedIOException) { throw InterruptedIOException("UPDATE_CHECK_CANCELLED") }
+            catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 throw InterruptedIOException("UPDATE_CHECK_CANCELLED")
             }
@@ -190,8 +168,9 @@ class UpdateRepository internal constructor(private val connectionFactory: (URI)
                         val count = input.read(buffer)
                         ensureNotCancelled()
                         if (count < 0) break
-                        if (output.size() > maxBytes - count)
+                        if (output.size() > maxBytes - count) {
                             throw IOException("UPDATE_MANIFEST_TOO_LARGE")
+                        }
                         output.write(buffer, 0, count)
                     }
                 }
@@ -202,12 +181,12 @@ class UpdateRepository internal constructor(private val connectionFactory: (URI)
                 } catch (_: Exception) { throw IOException("UPDATE_MANIFEST_ENCODING_INVALID") }
             } catch (error: CancellationException) {
                 throw error
-            } catch (error: SocketTimeoutException) {
+            } catch (_: SocketTimeoutException) {
                 ensureNotCancelled()
                 throw IOException("UPDATE_CHECK_TIMEOUT")
-            } catch (error: InterruptedIOException) {
+            } catch (_: InterruptedIOException) {
                 throw InterruptedIOException("UPDATE_CHECK_CANCELLED")
-            } catch (error: InterruptedException) {
+            } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 throw InterruptedIOException("UPDATE_CHECK_CANCELLED")
             } catch (error: IOException) {
@@ -217,9 +196,6 @@ class UpdateRepository internal constructor(private val connectionFactory: (URI)
         }
         throw IOException("UPDATE_CHECK_REDIRECT_LIMIT")
     }
-
-    private fun transportUri(value: String): URI = try { UpdateSources.checkedTransportUri(value) }
-    catch (_: IllegalArgumentException) { throw IOException("UPDATE_CHECK_URL_INVALID") }
 
     private fun safeFailure(error: Exception): IOException {
         val code = error.message.orEmpty()

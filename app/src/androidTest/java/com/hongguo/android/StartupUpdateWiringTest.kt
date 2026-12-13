@@ -19,14 +19,11 @@ class StartupUpdateWiringTest {
         val preferences = application.getSharedPreferences("app_updates", Context.MODE_PRIVATE)
         val hadAutomatic = preferences.contains("automatic_checks")
         val originalAutomatic = preferences.getBoolean("automatic_checks", true)
-        val hadSource = preferences.contains("source")
-        val originalSource = preferences.getString("source", null)
         val hadAttempt = preferences.contains("last_attempt")
         val originalAttempt = preferences.getLong("last_attempt", 0)
         val stores = mutableListOf<ViewModelStore>()
         try {
             assertTrue(preferences.edit().putBoolean("automatic_checks", true)
-                .putString("source", UpdateSource.DIRECT.name)
                 .putLong("last_attempt", System.currentTimeMillis()).commit())
             instrumentation.runOnMainSync {
                 val store = ViewModelStore().also(stores::add)
@@ -52,7 +49,6 @@ class StartupUpdateWiringTest {
             instrumentation.runOnMainSync { stores.forEach { it.clear() } }
             val restore = preferences.edit()
             if (hadAutomatic) restore.putBoolean("automatic_checks", originalAutomatic) else restore.remove("automatic_checks")
-            if (hadSource) restore.putString("source", originalSource) else restore.remove("source")
             if (hadAttempt) restore.putLong("last_attempt", originalAttempt) else restore.remove("last_attempt")
             assertTrue("Restore only the update settings touched by this test", restore.commit())
         }

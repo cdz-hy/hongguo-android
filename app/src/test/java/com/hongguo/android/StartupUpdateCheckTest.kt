@@ -7,15 +7,14 @@ import android.content.SharedPreferences
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
-import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -24,6 +23,7 @@ import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
+import java.io.IOException
 
 /** Exercise the real update model with offline manifests and isolated preferences. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -43,41 +43,48 @@ class StartupUpdateCheckTest {
     }
 
     private fun update(version: Long = 12L, sdk: Int = 26) = AppUpdate(
-        version, "fixture-$version", "https://github.com/OOIUa/hongguo-android/releases/download/vfixture/app.apk",
+        version, "fixture-$version", "https://github.com/cdz-hy/hongguo-android/releases/download/vfixture/app.apk",
         "a".repeat(64), 4096, sdk, "合成更新说明",
     )
 
     private fun provider(
         preferences: SharedPreferences,
-        checkBeta: suspend (UpdateSource, (UpdateSource) -> Unit) -> AppUpdate? = { _, _ -> null },
-        check: suspend (UpdateSource, (UpdateSource) -> Unit) -> AppUpdate,
+        checkBeta: suspend () -> AppUpdate? = { null },
+        check: suspend () -> AppUpdate,
     ): ViewModelProvider {
         val store = ViewModelStore().also(stores::add)
         val factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                UpdateViewModel(TestApplication(), preferences, check, installedVersion, 36,
-                    checkBetaManifest = checkBeta) as T
+                UpdateViewModel(
+                    TestApplication(),
+                    preferences,
+                    check,
+                    installedVersion,
+                    36,
+                    checkBetaManifest = checkBeta,
+                ) as T
         }
         return ViewModelProvider(store, factory)
     }
 
-    private fun model(preferences: SharedPreferences = MemoryPreferences(),
-                      checkBeta: suspend (UpdateSource, (UpdateSource) -> Unit) -> AppUpdate? = { _, _ -> null },
-                      check: suspend (UpdateSource, (UpdateSource) -> Unit) -> AppUpdate): UpdateViewModel =
-        provider(preferences, checkBeta, check)[UpdateViewModel::class.java]
+    private fun model(
+        preferences: SharedPreferences = MemoryPreferences(),
+        checkBeta: suspend () -> AppUpdate? = { null },
+        check: suspend () -> AppUpdate,
+    ): UpdateViewModel = provider(preferences, checkBeta, check)[UpdateViewModel::class.java]
 
     @Test fun everyColdStartCanFindAReleasePublishedAfterAnEarlierCheckOnTheSameDay() = runTest {
         val preferences = MemoryPreferences()
         preferences.edit().putLong("last_attempt", System.currentTimeMillis()).apply()
         var calls = 0
-        val first = model(preferences) { _, _ -> calls++; update(installedVersion) }
+        val first = model(preferences) { calls++; update(installedVersion) }
         runCurrent()
         assertEquals(1, calls)
         assertTrue(first.state.value.automaticChecksEnabled)
         assertFalse(first.state.value.visible)
 
-        val nextColdStart = model(preferences) { _, _ -> calls++; update() }
+        val nextColdStart = model(preferences) { calls++; update() }
         runCurrent()
         assertEquals(2, calls)
         assertTrue(nextColdStart.state.value.visible)
@@ -86,7 +93,7 @@ class StartupUpdateCheckTest {
 
     @Test fun aRetainedModelAndForegroundCallbacksDoNotRepeatTheStartupRequest() = runTest {
         var calls = 0
-        val provider = provider(MemoryPreferences()) { _, _ -> calls++; update(installedVersion) }
+        val provider = provider(MemoryPreferences()) { calls++; update(installedVersion) }
         val retained = provider[UpdateViewModel::class.java]
         runCurrent()
         repeat(3) {
@@ -102,8 +109,8 @@ class StartupUpdateCheckTest {
         val preferences = MemoryPreferences()
         preferences.edit().putBoolean("automatic_checks", false).apply()
         var calls = 0
-        val first = model(preferences) { _, _ -> calls++; update() }
-        val second = model(preferences) { _, _ -> calls++; update() }
+        val first = model(preferences) { calls++; update() }
+        val second = model(preferences) { calls++; update() }
         runCurrent()
         assertEquals(0, calls)
         assertFalse(first.state.value.automaticChecksEnabled)
@@ -120,13 +127,13 @@ class StartupUpdateCheckTest {
         val preferences = MemoryPreferences()
         preferences.edit().putBoolean("automatic_checks", false).apply()
         var calls = 0
-        val first = model(preferences) { _, _ -> calls++; update(installedVersion) }
+        val first = model(preferences) { calls++; update(installedVersion) }
         first.setAutomaticChecksEnabled(true)
         runCurrent()
         assertEquals(0, calls)
         assertTrue(first.state.value.automaticChecksEnabled)
 
-        model(preferences) { _, _ -> calls++; update() }
+        model(preferences) { calls++; update() }
         runCurrent()
         assertEquals(1, calls)
     }
@@ -135,9 +142,8 @@ class StartupUpdateCheckTest {
         val response = CompletableDeferred<AppUpdate>()
         var calls = 0
         var cancellations = 0
-        val model = model { _, onSource ->
+        val model = model {
             calls++
-            onSource(UpdateSource.DIRECT)
             try { response.await() }
             catch (cancelled: CancellationException) { cancellations++; throw cancelled }
         }
@@ -150,18 +156,16 @@ class StartupUpdateCheckTest {
         assertEquals(0, cancellations)
         assertTrue(model.state.value.visible)
 
-        // No newer version must still produce a visible result after the user's manual tap.
         response.complete(update(installedVersion))
         runCurrent()
         assertFalse(model.state.value.checking)
         assertTrue(model.state.value.visible)
         assertNull(model.state.value.update)
-        assertEquals(UpdateSource.DIRECT, model.state.value.activeSource)
     }
 
     @Test fun backgroundFailuresAndUnsupportedReleasesStayQuietButManualFailuresRemainVisible() = runTest {
         var calls = 0
-        val failure = model { _, _ -> calls++; throw IOException("UPDATE_CHECK_NETWORK_FAILED") }
+        val failure = model { calls++; throw IOException("UPDATE_CHECK_NETWORK_FAILED") }
         runCurrent()
         assertEquals(1, calls)
         assertFalse(failure.state.value.visible)
@@ -174,7 +178,7 @@ class StartupUpdateCheckTest {
         assertTrue(failure.state.value.visible)
         assertNotNull(failure.state.value.error)
 
-        val unsupported = model { _, _ -> update(sdk = 99) }
+        val unsupported = model { update(sdk = 99) }
         runCurrent()
         assertFalse(unsupported.state.value.visible)
         assertNull(unsupported.state.value.update)
@@ -184,7 +188,7 @@ class StartupUpdateCheckTest {
         val firstResponse = CompletableDeferred<AppUpdate>()
         var calls = 0
         var cancellations = 0
-        val model = model { _, _ ->
+        val model = model {
             calls++
             if (calls == 1) {
                 try { firstResponse.await() }
@@ -211,7 +215,7 @@ class StartupUpdateCheckTest {
     @Test fun disablingTheAutomaticPreferenceDoesNotCancelARequestAlreadyPromotedByTheUser() = runTest {
         val response = CompletableDeferred<AppUpdate>()
         var calls = 0
-        val model = model { _, _ -> calls++; response.await() }
+        val model = model { calls++; response.await() }
         runCurrent()
         model.checkForUpdates()
         model.setAutomaticChecksEnabled(false)
@@ -223,45 +227,14 @@ class StartupUpdateCheckTest {
         assertEquals(12L, model.state.value.update!!.versionCode)
     }
 
-    @Test fun aSourceChangeKeepsItsOwnResultWhenAnOldCancelledSourceReturnsLate() = runTest {
-        val preferences = MemoryPreferences()
-        val oldResponse = CompletableDeferred<AppUpdate>()
-        val newResponse = CompletableDeferred<AppUpdate>()
-        var calls = 0
-        val model = model(preferences) { source, onSource ->
-            calls++
-            if (source == UpdateSource.AUTO) withContext(NonCancellable) {
-                val result = oldResponse.await()
-                onSource(UpdateSource.DIRECT)
-                result
-            } else {
-                onSource(source)
-                newResponse.await()
-            }
-        }
-        runCurrent()
-        model.selectSource(UpdateSource.PROXY_PRIMARY)
-        runCurrent()
-        assertEquals(2, calls)
-        assertEquals(UpdateSource.PROXY_PRIMARY.name, preferences.getString("source", null))
-        newResponse.complete(update(14))
-        runCurrent()
-        oldResponse.complete(update(12))
-        runCurrent()
-        assertEquals(14L, model.state.value.update!!.versionCode)
-        assertEquals(UpdateSource.PROXY_PRIMARY, model.state.value.activeSource)
-        assertTrue(model.state.value.visible)
-    }
-
     @Test fun betaRequiresOptInForStartupAndManualChecksAndTheChoicePersists() = runTest {
         val preferences = MemoryPreferences()
         var betaCalls = 0
-        val betaCheck: suspend (UpdateSource, (UpdateSource) -> Unit) -> AppUpdate = { _, onSource ->
+        val betaCheck: suspend () -> AppUpdate = {
             betaCalls++
-            onSource(UpdateSource.PROXY_PRIMARY)
             update(14)
         }
-        val first = model(preferences, betaCheck) { _, _ -> update() }
+        val first = model(preferences, betaCheck) { update() }
         runCurrent()
         first.checkForUpdates()
         runCurrent()
@@ -275,9 +248,8 @@ class StartupUpdateCheckTest {
         assertEquals(1, betaCalls)
         assertTrue(first.state.value.updateIsBeta)
         assertEquals(14L, first.state.value.update?.versionCode)
-        assertEquals(UpdateSource.PROXY_PRIMARY, first.state.value.activeSource)
 
-        val restarted = model(preferences, betaCheck) { _, _ -> update() }
+        val restarted = model(preferences, betaCheck) { update() }
         runCurrent()
         assertTrue(restarted.state.value.betaUpdatesEnabled)
         assertEquals(2, betaCalls)
@@ -295,13 +267,13 @@ class StartupUpdateCheckTest {
         val preferences = MemoryPreferences().apply { edit().putBoolean("beta_updates", true).apply() }
         val candidates = listOf(update(12), update(13), update(14, sdk = 99), null)
         for (candidate in candidates) {
-            val model = model(preferences, checkBeta = { _, _ -> candidate }) { _, _ -> update(13) }
+            val model = model(preferences, checkBeta = { candidate }) { update(13) }
             runCurrent()
             assertEquals(13L, model.state.value.update?.versionCode)
             assertFalse(model.state.value.updateIsBeta)
         }
 
-        val failure = model(preferences, checkBeta = { _, _ -> throw IOException("Beta unavailable") }) { _, _ -> update(13) }
+        val failure = model(preferences, checkBeta = { throw IOException("Beta unavailable") }) { update(13) }
         runCurrent()
         assertEquals(13L, failure.state.value.update?.versionCode)
         assertNull(failure.state.value.error)
@@ -313,10 +285,10 @@ class StartupUpdateCheckTest {
         }
         val delayedBeta = CompletableDeferred<AppUpdate>()
         var betaCalls = 0
-        val model = model(preferences, checkBeta = { _, _ ->
+        val model = model(preferences, checkBeta = {
             betaCalls++
             withContext(NonCancellable) { delayedBeta.await() }
-        }) { _, _ -> update(13) }
+        }) { update(13) }
         model.checkForUpdates()
         runCurrent()
         assertEquals(1, betaCalls)
@@ -334,10 +306,10 @@ class StartupUpdateCheckTest {
 
     @Test fun delayedAutomaticCheckWaitsUntilElapsedAndManualCheckRunsImmediately() = runTest {
         var calls = 0
-        val delayed = UpdateViewModel(
+        UpdateViewModel(
             TestApplication(),
             MemoryPreferences(),
-            { _, _ -> calls++; update(installedVersion) },
+            { calls++; update(installedVersion) },
             installedVersion,
             36,
             autoCheckDelayMs = UpdateViewModel.STARTUP_AUTO_CHECK_DELAY_MS,
@@ -355,7 +327,7 @@ class StartupUpdateCheckTest {
         val manualModel = UpdateViewModel(
             TestApplication(),
             MemoryPreferences(),
-            { _, _ -> manualCalls++; update() },
+            { manualCalls++; update() },
             installedVersion,
             36,
             autoCheckDelayMs = UpdateViewModel.STARTUP_AUTO_CHECK_DELAY_MS,

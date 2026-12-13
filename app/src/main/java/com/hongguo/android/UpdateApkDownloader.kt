@@ -14,78 +14,73 @@ internal class UpdateApkDownloader(
     private val connectionFactory: (URI) -> HttpURLConnection = { it.toURL().openConnection() as HttpURLConnection },
 ) {
     fun download(
-        routes: List<UpdateRoute>,
+        apkUrl: String,
         destination: File,
         expectedSize: Long,
         sha256: String,
-        onSource: (UpdateSource) -> Unit = {},
         onProgress: (Long, Long) -> Unit = { _, _ -> },
         checkCancelled: () -> Unit = {},
     ) {
         if (destination.length() > expectedSize) discard(destination)
-        UpdateRouteExecutor.execute(routes, checkCancelled, onRoute = { route ->
-            onSource(route.source)
-            onProgress(destination.length(), expectedSize)
-        }) { route ->
-            var offset = destination.length()
-            var canRetryNetwork = routes.size == 1
-            var canRestart = true
-            while (true) {
+        checkCancelled()
+        onProgress(destination.length(), expectedSize)
+        var offset = destination.length()
+        var canRetryNetwork = true
+        var canRestart = true
+        while (true) {
+            checkCancelled()
+            val savedBeforeAttempt = destination.length()
+            val appended = try {
+                offset == expectedSize || transfer(apkUrl, destination, expectedSize, offset, onProgress, checkCancelled)
+            } catch (error: UnusableRange) {
+                if (!canRestart) throw UpdateInstallException(error.message ?: "无法续传更新包，请重试")
+                canRestart = false
+                offset = 0
+                continue
+            } catch (error: IOException) {
                 checkCancelled()
-                val savedBeforeAttempt = destination.length()
-                val appended = try {
-                    offset == expectedSize || transfer(route, destination, expectedSize, offset, onProgress, checkCancelled)
-                } catch (error: UnusableRange) {
-                    if (!canRestart) throw RetryUpdateRoute(error)
-                    canRestart = false
-                    offset = 0
+                if (error is InterruptedIOException && error !is SocketTimeoutException) {
+                    throw CancellationException("更新下载已取消")
+                }
+                if (LOCAL_WRITE_FAILURE.containsMatchIn(error.message.orEmpty())) throw error
+                val saved = destination.length()
+                if (canRetryNetwork && (saved != savedBeforeAttempt || error is SocketTimeoutException)) {
+                    canRetryNetwork = false
+                    offset = saved
                     continue
-                } catch (error: IOException) {
-                    checkCancelled()
-                    if (error is InterruptedIOException && error !is SocketTimeoutException) {
-                        throw CancellationException("更新下载已取消")
-                    }
-                    if (LOCAL_WRITE_FAILURE.containsMatchIn(error.message.orEmpty())) throw error
-                    val saved = destination.length()
-                    if (canRetryNetwork && (saved != savedBeforeAttempt || error is SocketTimeoutException)) {
-                        canRetryNetwork = false
-                        offset = saved
-                        continue
-                    }
-                    throw RetryUpdateRoute(error)
                 }
+                throw error
+            }
 
-                try {
-                    UpdateArtifactChecks.verify(destination, expectedSize, sha256, checkCancelled)
-                    return@execute
-                } catch (error: UpdateInstallException) {
-                    discard(destination)
-                    // A prior response may have supplied the wrong bytes. Give this route a clean download.
-                    if (!appended || !canRestart) throw RetryUpdateRoute(error)
-                    canRestart = false
-                    offset = 0
-                }
+            try {
+                UpdateArtifactChecks.verify(destination, expectedSize, sha256, checkCancelled)
+                return
+            } catch (error: UpdateInstallException) {
+                discard(destination)
+                if (!appended || !canRestart) throw error
+                canRestart = false
+                offset = 0
             }
         }
     }
 
     /** Returns whether any bytes from the previous connection were kept. */
     private fun transfer(
-        route: UpdateRoute,
+        apkUrl: String,
         destination: File,
         expectedSize: Long,
         offset: Long,
         onProgress: (Long, Long) -> Unit,
         checkCancelled: () -> Unit,
     ): Boolean {
-        var current = UpdateArtifactChecks.checkedUrl(route.url)
+        var current = UpdateArtifactChecks.checkedUrl(apkUrl)
         for (redirects in 0..MAX_REDIRECTS) {
             checkCancelled()
             val connection = connectionFactory(current)
             try {
                 connection.instanceFollowRedirects = false
                 connection.useCaches = false
-                connection.connectTimeout = if (route.source == UpdateSource.DIRECT) 5_000 else 8_000
+                connection.connectTimeout = 8_000
                 connection.readTimeout = 15_000
                 connection.requestMethod = "GET"
                 connection.setRequestProperty("User-Agent", "Hongguo-Android-Updater")
@@ -173,7 +168,7 @@ internal class UpdateApkDownloader(
 
     private fun httpError(status: Int) = UpdateInstallException("更新下载失败，请稍后重试（HTTP $status）")
 
-    private class UnusableRange : IOException("当前线路暂无法继续下载更新包，请稍后重试")
+    private class UnusableRange : IOException("当前无法续传更新包，请稍后重试")
 
     private companion object {
         const val MAX_REDIRECTS = 5

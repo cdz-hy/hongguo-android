@@ -113,19 +113,9 @@ internal fun TvUpdateDialog(state: UpdateUiState, model: UpdateViewModel, activi
                         val meta = buildList {
                             add("当前 v${BuildConfig.VERSION_NAME}")
                             if (update != null && update.sizeBytes > 0) add(formatTvUpdateSize(update.sizeBytes))
-                            add("线路：${(state.activeSource ?: state.source).label}")
                         }.joinToString(" · ")
                         Text(meta, color = tvDialogMuted, fontSize = 13.sp)
                     }
-                    TvButton(
-                        label = "线路：${state.source.label}",
-                        onClick = {
-                            val entries = UpdateSource.entries
-                            val next = entries[(entries.indexOf(state.source) + 1) % entries.size]
-                            model.selectSource(next)
-                        },
-                        enabled = !state.downloading,
-                    )
                 }
 
                 Column(
@@ -223,7 +213,6 @@ internal fun TvUpdateDialog(state: UpdateUiState, model: UpdateViewModel, activi
                             TvButton("关闭", model::dismiss)
                         }
                         state.error != null -> {
-                            val fallback = UpdateSources.nextProxy(state.source)
                             TvButton(
                                 if (update != null) "重新下载" else "重试",
                                 { if (update != null) model.downloadUpdate() else model.checkForUpdates() },
@@ -233,10 +222,6 @@ internal fun TvUpdateDialog(state: UpdateUiState, model: UpdateViewModel, activi
                             if (update != null) {
                                 TvButton("后台静默重试", model::downloadUpdateInBackground)
                             }
-                            TvButton("改用${fallback.label}", {
-                                model.selectSource(fallback)
-                                if (update != null) model.downloadUpdate()
-                            })
                             TvButton("关闭", model::dismiss)
                         }
                         update != null -> {

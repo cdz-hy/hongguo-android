@@ -41,7 +41,7 @@ class BackgroundUpdateUiTest {
         val update = AppUpdate(
             versionCode = 999L,
             versionName = "9.9.9",
-            apkUrl = "https://github.com/OOIUa/hongguo-android/releases/download/v9.9.9/app.apk",
+            apkUrl = "https://github.com/cdz-hy/hongguo-android/releases/download/v9.9.9/hongguo-lite-v9.9.9.apk",
             sha256 = "c".repeat(64),
             sizeBytes = 1024 * 1024,
             minSdk = 26,
@@ -57,11 +57,10 @@ class BackgroundUpdateUiTest {
                 override fun <T : ViewModel> create(modelClass: Class<T>): T = UpdateViewModel(
                     application = app,
                     preferences = prefs,
-                    checkManifest = { _, _ -> update },
+                    checkManifest = { update },
                     installedVersionCode = 1L,
                     deviceSdk = 36,
-                    downloadApk = { _, _, onSource, onProgress ->
-                        onSource(UpdateSource.PROXY_PRIMARY)
+                    downloadApk = { _, onProgress ->
                         onProgress(512 * 1024, 1024 * 1024)
                         downloadGate.await()
                     },

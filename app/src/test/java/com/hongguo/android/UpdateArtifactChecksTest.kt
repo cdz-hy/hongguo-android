@@ -5,8 +5,6 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import java.io.File
-import java.io.IOException
-import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
 import java.nio.file.Files
 import java.security.MessageDigest
@@ -74,12 +72,10 @@ class UpdateArtifactChecksTest {
 
     private val canonicalApk = "https://github.com/example/project/releases/download/v2/example.apk"
 
-    @Test fun onlyExplicitPublicGithubAndProxyHttpsTransportsAreAccepted() {
+    @Test fun onlyExplicitPublicGithubAndAssetHttpsTransportsAreAccepted() {
         assertEquals("github.com", UpdateArtifactChecks.checkedUrl(canonicalApk).host)
         for (host in listOf("release-assets.githubusercontent.com", "objects.githubusercontent.com"))
             assertEquals(host, UpdateArtifactChecks.checkedUrl("https://$host/example.apk?sig=public-expiring-signature").host)
-        for (host in listOf("gh-proxy.com", "ghfast.top", "gh.monlor.com"))
-            assertEquals(host, UpdateArtifactChecks.checkedUrl("https://$host/$canonicalApk").host)
         val rejected = listOf(
             "http://github.com/example.apk",
             "https://github.com.evil.invalid/example.apk",
@@ -89,9 +85,9 @@ class UpdateArtifactChecksTest {
             "https://raw.githubusercontent.com/example.apk",
             "https://github.com/example.apk#fragment",
             "https://github.com/example.apk",
-            "https://gh-proxy.com/https://evil.invalid/example.apk",
-            "https://ghfast.top/https://github.com/example/project/contents/private.apk",
-            "https://ghfast.top.evil.invalid/$canonicalApk",
+            "https://gh-proxy.com/$canonicalApk",
+            "https://ghfast.top/$canonicalApk",
+            "https://gh.monlor.com/$canonicalApk",
             "file:///private/example.apk",
         )
         for (url in rejected) assertFails { UpdateArtifactChecks.checkedUrl(url) }
@@ -102,75 +98,6 @@ class UpdateArtifactChecksTest {
         val error = assertFails { UpdateArtifactChecks.checkedUrl("https://evil.invalid/file.apk?token=$secret") }
         assertFalse(error.message.orEmpty().contains(secret))
         assertFalse(error.message.orEmpty().contains("evil.invalid"))
-    }
-
-    @Test fun automaticRoutesTryDirectThenPrimaryAndStopAfterSuccess() {
-        val seen = mutableListOf<UpdateSource>()
-        val result = UpdateRouteExecutor.execute(UpdateSources.routes(canonicalApk, UpdateSource.AUTO),
-            onRoute = { seen += it.source }) { route ->
-            if (route.source == UpdateSource.DIRECT) throw RetryUpdateRoute(SocketTimeoutException("synthetic timeout"))
-            "verified-file"
-        }
-        assertEquals("verified-file", result)
-        assertEquals(listOf(UpdateSource.DIRECT, UpdateSource.PROXY_PRIMARY), seen)
-    }
-
-    @Test fun manualRouteNeverFallsBackToADifferentSource() {
-        val seen = mutableListOf<UpdateSource>()
-        try {
-            UpdateRouteExecutor.execute<Unit>(UpdateSources.routes(canonicalApk, UpdateSource.PROXY_PRIMARY),
-                onRoute = { seen += it.source }) { throw RetryUpdateRoute(IOException("synthetic route failure")) }
-            fail("manual route must propagate its failure")
-        } catch (_: IOException) { }
-        assertEquals(listOf(UpdateSource.PROXY_PRIMARY), seen)
-    }
-
-    @Test fun accidentallyWrappedCancellationStillCannotTriggerFallback() {
-        val seen = mutableListOf<UpdateSource>()
-        try {
-            UpdateRouteExecutor.execute<Unit>(UpdateSources.routes(canonicalApk, UpdateSource.AUTO),
-                onRoute = { seen += it.source }) { throw RetryUpdateRoute(CancellationException("synthetic cancellation")) }
-            fail("wrapped cancellation must still propagate")
-        } catch (_: CancellationException) { }
-        assertEquals(listOf(UpdateSource.DIRECT), seen)
-    }
-
-    @Test fun interruptedIoCannotFallbackEvenWhenTheThreadFlagWasCleared() {
-        assertFalse(Thread.currentThread().isInterrupted)
-        val seen = mutableListOf<UpdateSource>()
-        try {
-            UpdateRouteExecutor.execute<Unit>(UpdateSources.routes(canonicalApk, UpdateSource.AUTO),
-                onRoute = { seen += it.source }) { throw RetryUpdateRoute(InterruptedIOException("synthetic cancelled read")) }
-            fail("interrupted IO must not switch routes")
-        } catch (_: CancellationException) { }
-        assertFalse(Thread.currentThread().isInterrupted)
-        assertEquals(listOf(UpdateSource.DIRECT), seen)
-    }
-
-    @Test fun cancellationBetweenFailedRoutesPreventsStartingTheNextOne() {
-        var cancelled = false
-        val seen = mutableListOf<UpdateSource>()
-        try {
-            UpdateRouteExecutor.execute<Unit>(UpdateSources.routes(canonicalApk, UpdateSource.AUTO),
-                checkCancelled = { if (cancelled) throw CancellationException("synthetic cancellation") },
-                onRoute = { seen += it.source }) {
-                cancelled = true
-                throw RetryUpdateRoute(IOException("synthetic route failure"))
-            }
-            fail("cancellation must prevent fallback")
-        } catch (_: CancellationException) { }
-        assertEquals(listOf(UpdateSource.DIRECT), seen)
-    }
-
-    @Test fun validatedIdentityOrCommitFailureDoesNotFallBack() {
-        val seen = mutableListOf<UpdateSource>()
-        val terminal = UpdateInstallException("synthetic package identity mismatch")
-        try {
-            UpdateRouteExecutor.execute<Unit>(UpdateSources.routes(canonicalApk, UpdateSource.AUTO),
-                onRoute = { seen += it.source }) { throw terminal }
-            fail("identity failures must stop")
-        } catch (error: UpdateInstallException) { assertSame(terminal, error) }
-        assertEquals(listOf(UpdateSource.DIRECT), seen)
     }
 
     @Test fun activeProgressCanContinuePastThirtySecondsWithoutATotalDeadline() {
