@@ -4,6 +4,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val appVersionCodeValue = providers.gradleProperty("appVersionCode").orElse("58").get().toInt()
+val appVersionNameValue = providers.gradleProperty("appVersionName").orElse("0.10.0").get()
+
 android {
     namespace = "com.hongguo.android"
     compileSdk = 36
@@ -11,10 +14,10 @@ android {
         applicationId = "com.hongguo.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = providers.gradleProperty("appVersionCode").orElse("57").get().toInt()
-        versionName = providers.gradleProperty("appVersionName").orElse("0.9.3-beta.1").get()
-        buildConfigField("String", "UPDATE_REPOSITORY", "\"OOIUa/hongguo-android\"")
-        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://github.com/OOIUa/hongguo-android/releases/latest/download/update.json\"")
+        versionCode = appVersionCodeValue
+        versionName = appVersionNameValue
+        buildConfigField("String", "UPDATE_REPOSITORY", "\"cdz-hy/hongguo-android\"")
+        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://github.com/cdz-hy/hongguo-android/releases/latest/download/update.json\"")
         testInstrumentationRunner = "com.hongguo.android.HongguoTestRunner"
     }
     buildTypes {
@@ -36,6 +39,10 @@ android {
     buildFeatures { compose = true; buildConfig = true }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
     testOptions { unitTests.isReturnDefaultValues = true }
+}
+
+base {
+    archivesName.set("hongguo-lite-v$appVersionNameValue")
 }
 
 dependencies {
