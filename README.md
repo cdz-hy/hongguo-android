@@ -1,46 +1,35 @@
 <div align="center">
 
-<img src="docs/images/logo.png" width="112" alt="红果独立版 logo">
+<img src="docs/images/logo.png" width="112" alt="红果轻享版 logo">
 
-# 红果独立版
+# 红果轻享版
 
-**在手机上发现好剧，随时接着看。**
+**红果短剧安卓 / TV 端绿色纯净客户端 — 基于原开源仓库优化完善。**
 
-基于 Kotlin、Jetpack Compose 与 Media3 构建的原生 Android 短剧客户端。<br>请求、媒体处理、缓存与播放均在本机完成，无需部署服务器或配置 API key。
+基于 Kotlin、Jetpack Compose 与 Media3 原生构建，支持红果账号登录、播放历史、收藏、多档倍速、长按加速与下滑锁速、自动连播、弹幕与离线批量缓存。<br>请求、媒体处理、缓存与播放均在本机完成，去除无用模块，无需部署后端服务器或配置 API key。
 
-[![Release](https://img.shields.io/github/v/release/OOIUa/hongguo-android?label=Release&color=F15A2B)](https://github.com/OOIUa/hongguo-android/releases/latest) [![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)](#下载与安装) [![UI](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4)](#功能一览) [![License](https://img.shields.io/badge/License-GPL--3.0--only-blue)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/cdz-hy/hongguo-android?label=Release&color=F15A2B)](https://github.com/cdz-hy/hongguo-android/releases/latest) [![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)](#下载与安装) [![UI](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4)](#功能一览) [![License](https://img.shields.io/badge/License-GPL--3.0--only-blue)](LICENSE)
 
-[**下载 APK**](https://github.com/OOIUa/hongguo-android/releases/latest) · [iPhone 版](https://github.com/OOIUa/hongguo-ios) · [界面预览](#界面预览) · [使用说明](#快速上手) · [源码构建](#源码构建) · [反馈问题](https://github.com/OOIUa/hongguo-android/issues)
+[**下载 APK**](https://github.com/cdz-hy/hongguo-android/releases/latest) · [功能一览](#功能一览) · [界面预览](#界面预览) · [使用说明](#快速上手) · [源码构建](#源码构建) · [反馈问题](https://github.com/cdz-hy/hongguo-android/issues) · [开源声明与致谢](#来源开源协议与使用声明)
 
 </div>
 
+> [!IMPORTANT]
+> 本项目（[cdz-hy/hongguo-android](https://github.com/cdz-hy/hongguo-android)）是基于原开源仓库 [OOIUa/hongguo-android](https://github.com/OOIUa/hongguo-android) 优化与扩展的**衍生版本（红果轻享版）**，严格遵循原仓库的 **GPL-3.0-only** 开源协议并保留全部原作者版权与第三方声明。本项目仅供个人学习、技术交流与研究使用，请遵守相关法律法规与互联网道德，支持正版内容。
+
 ## 下载与安装
 
-当前发布版本为 **v0.9.2**（versionCode 56），支持 Android **8.0 / API 26** 及以上（手机、平板与 Android TV / 电视盒子通用单包）。
+当前版本为 **v0.10.0**（versionCode 58），支持 Android **8.0 / API 26** 及以上（手机、平板与 Android TV / 电视盒子通用单包）。
 
-| 下载方式 | 链接 |
+| 资源 | 链接 |
 | --- | --- |
-| GitHub 直连 | [下载 v0.9.2 APK](https://github.com/OOIUa/hongguo-android/releases/download/v0.9.2/hongguo-android-0.9.2.apk) |
-| 加速线路 1 | [通过 gh-proxy.com 下载](https://gh-proxy.com/https://github.com/OOIUa/hongguo-android/releases/download/v0.9.2/hongguo-android-0.9.2.apk) |
-| 加速线路 2 | [通过 ghfast.top 下载](https://ghfast.top/https://github.com/OOIUa/hongguo-android/releases/download/v0.9.2/hongguo-android-0.9.2.apk) |
-| 加速线路 3 | [通过 gh.monlor.com 下载](https://gh.monlor.com/https://github.com/OOIUa/hongguo-android/releases/download/v0.9.2/hongguo-android-0.9.2.apk) |
-| 发布说明与源码 | [全部版本](https://github.com/OOIUa/hongguo-android/releases) · [v0.9.2 完整源码](https://github.com/OOIUa/hongguo-android/releases/download/v0.9.2/hongguo-android-0.9.2-source.zip) · [SHA-256 校验文件](https://github.com/OOIUa/hongguo-android/releases/download/v0.9.2/SHA256SUMS-0.9.2.txt) |
+| 安装包（GitHub Releases） | [下载 v0.10.0 APK](https://github.com/cdz-hy/hongguo-android/releases/download/v0.10.0/hongguo-lite-v0.10.0.apk) |
+| 全部版本与发布说明 | [GitHub Releases](https://github.com/cdz-hy/hongguo-android/releases) |
+| 对应源码与校验 | [v0.10.0 完整源码](https://github.com/cdz-hy/hongguo-android/releases/download/v0.10.0/hongguo-lite-v0.10.0-source.zip) · [SHA-256 校验文件](https://github.com/cdz-hy/hongguo-android/releases/download/v0.10.0/SHA256SUMS-v0.10.0.txt) |
 
-下载后打开 APK，按 Android 系统提示完成安装。GitHub 连接不畅时可尝试加速线路，公共代理的可用性取决于网络与服务状态。
+下载后打开 APK，按 Android 系统提示完成安装。
 
-> **已有旧版？请直接覆盖安装，保留收藏、历史与续播位置。** 同签名版本可覆盖升级；卸载或清除应用数据会删除本机记录。0.1 / 0.2 版本需先手动覆盖安装一次新版，0.3.0 起支持应用内更新，0.4.0 起支持加速线路。
-
-### iPhone 版
-
-iOS 客户端独立托管在 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios)，基于 SwiftUI 与 AVFoundation 原生实现，支持 iOS 16.0 及以上。发布的是**无签名 IPA**，需用自己的签名工具签名后安装。
-
-| 获取方式 | 链接 |
-| --- | --- |
-| 下载 IPA | [iOS 最新版本](https://github.com/OOIUa/hongguo-ios/releases/latest) |
-| 全能签软件源（官方） | `https://raw.githubusercontent.com/OOIUa/hongguo-ios/main/distribution/source.json` |
-| 全能签软件源（加速） | `https://gh-proxy.com/https://raw.githubusercontent.com/OOIUa/hongguo-ios/main/distribution/source-cn.json` |
-
-更多线路与安装说明见 [iOS 版 README](https://github.com/OOIUa/hongguo-ios#下载与安装)，iOS 问题请到 [hongguo-ios Issues](https://github.com/OOIUa/hongguo-ios/issues) 反馈。
+> **覆盖升级说明**：相同签名密钥打包的版本可直接覆盖安装并保留收藏、观看历史、续播位置与软件设置；若与原有安装包的签名不同（例如从原仓库版本首次切换至本分支发布包），请先备份或确认后卸载旧包再安装。
 
 ## 界面预览
 
@@ -67,180 +56,113 @@ iOS 客户端独立托管在 [OOIUa/hongguo-ios](https://github.com/OOIUa/honggu
   </tr>
 </table>
 
-截图来自 v0.7.23 的 Android 模拟器实拍，内容列表随上游更新。
+截图来自 Android 端实拍，内容列表随上游更新。
 
 ## 功能一览
 
 | 功能 | 说明 |
 | --- | --- |
-| 首页与续看 | 本机最新观看记录一键续播；推荐（猜你喜欢，登录后按本人账号推荐）、热度、最新短剧和漫剧榜单，支持继续翻页；沉浸暗场上下滑动自动试看第 1 集 |
-| 发现与搜索 | 浏览短剧、漫剧、AI 剧，按上游提供的条件筛选；从首页或发现进入独立搜索页 |
-| 上新日历 | 查看真人短剧今日上新、漫剧和 AI 剧近 7 天上新，以及三个剧种近 14 天的新作；「即将上线」提供官网预约榜和我的预约 |
-| 演员榜 | 在「榜单 → 演员榜」切换剧星榜和星光榜，分别查看演员人气和星光值。点演员可搜索其作品 |
-| 竖屏播放 | 上划下一集、下划上一集，也可打开选集面板跳转；可在播放设置中开启「竖屏默认隐藏状态栏」 |
-| 横屏全屏 | 轻点画面，顶栏显示剧名、集数、时间和电量，点击剧名从左侧展开详情；收藏、小窗、选集在顶栏右侧，选集从右侧半屏滑出；底部为时间、进度条与播放按钮，进度条上方不放其他内容，避免误触 |
-| 播放控制 | 轻点显示或隐藏控件，双击任意位置暂停 / 继续；竖屏左右滑动预览目标时间，松手跳转，横屏可在手势设置中开启或关闭此操作；也可拖动进度条，支持缓冲进度显示和播放失败重试 |
-| 横屏手势 | 默认在画面任一侧上滑切下一集、下滑切上一集。在「我的 → 软件设置 → 播放设置 → 横屏手势设置」中，可分别自定义两侧手势或关闭横滑调进度 |
-| 亮度与音量 | 横屏播放时，点击左侧亮度或右侧音量按钮，拖动滑条调节 |
-| 弹幕 | 支持官方表情与文字混排 |
-| 长按临时加速 | 播放中长按画面临时切换到 2 倍速，同时隐藏界面文字和按钮；长按生效后移动手指不会调节进度，松手、取消或离开页面后恢复原速度和界面 |
-| 清屏播放 | 播放中双指外拉只显示视频画面；轻点屏幕、双指内捏或返回键恢复 |
-| 六档倍速 | 0.5×、0.75×、1×、1.25×、1.5×、2×，点「倍速」在按钮上方竖向展开，自动记住选择 |
-| 连播与预加载 | 可分别开关自动连播、下一集预加载，末集不循环 |
-| 片单与续播 | 片单合并展示本机与当前账号的收藏，同一部剧只显示一次。观看历史记录集数和集内位置 |
-| 个人红果账号 | 官网网页登录、扫码与手机号验证码入口；官网和手机云账号验证分开，失败可复制脱敏诊断 |
-| 账户片单 | 手机云账号通过验证后可读取收藏、最近 50 部历史及预约，待上线的预约显示预计上线日期 |
-| 可选进度上报 | 仅已确认的手机云账号可用，默认关闭；实际跨设备结果需本人验收 |
-| 边播边缓存 | 对支持的片源按需下载与处理，不兼容时回退完整缓存播放 |
-| 应用内更新 | 手动 / 启动检查，支持直连、三条加速线路及自动切换 |
-| 界面主题 | 暖白精修、沉浸暗场、内容卡片三套主题，各有独立的首页、发现、片单、详情与我的页面布局，点选即时生效；可在系统深色模式时自动使用沉浸暗场；底栏可选经典或液态玻璃 |
+| 首页与续看 | 本机最新观看记录一键续播；推荐（猜你喜欢，登录后按本人账号推荐）、热度、最新短剧与漫剧榜单；沉浸暗场上下滑动自动试看第 1 集 |
+| 发现与搜索 | 浏览短剧、漫剧、AI 剧与分类筛选；支持搜索建议词联想与搜索历史，优化联想词展示时不跳动列表 |
+| 上新日历与演员榜 | 查看真人短剧、漫剧和 AI 剧近 14 天上新及即将上线预约；支持剧星榜与星光榜，点击演员直达作品搜索 |
+| 竖屏与横屏播放 | 竖屏上下滑切集；横屏全屏支持顶部信息、右侧半屏选集、亮度与音量手势条、自定义手势与小窗画中画 |
+| 倍速与长按锁速 | 支持 `0.5×–3×` 八档倍速记忆；播放中长按画面临时 2×/高倍加速，**长按期间下滑即可锁定当前倍速，再次长按下滑解除**，同步更新底部倍速展示 |
+| 清屏与后台播放 | 双指外拉进入清屏播放；支持开启后台音频续播与通知栏/锁屏媒体控制，支持定时关闭 |
+| 弹幕与本集评论 | 支持官方弹幕与表情混排（开关、占比、字号、透明度、速度可调）及只读/登录发表剧评与分集评论 |
+| 个人红果账号 | 支持官网网页登录、扫码与手机验证码登录；支持读取云端收藏、历史与预约，以及可选的观看进度上报 |
+| 离线批量缓存 | 支持详情页与播放器选集抽屉单集、区间及滑动多选缓存，支持清晰度选择与按实测片源估算体积；默认按剧名分文件夹保存至 `Download/hongguo/`，支持 `.nomedia` 隐藏相册开关、并发控制、保留空间保护与优先本地秒播 |
+| 精简应用内更新 | 直连本仓库 GitHub Releases 检查正式版与可选 Beta 版更新，下载后校验大小、SHA-256、包名、版本与签名再交由系统安装 |
+| 界面主题与 TV 端 | 暖白精修、沉浸暗场、内容卡片三套主题（支持深色跟随系统与经典/液态玻璃底栏），内置 Android TV 遥控器交互界面 |
 
-首页按热度、上新及榜单展示内容。本机收藏和观看历史各最多保存 **200 部**，两份列表独立管理。
-
-推荐会在本机按匿名与不同账号分别保留最近 **540 部**已推荐作品，刷新或重开应用后继续去重；超过窗口的旧作品仍可能再次出现。片单读取失败时保留原数据、暂停写入，可在本机片单页重试读取。
+本机收藏和观看历史各最多保存 **200 部**，两份列表独立管理；推荐在本机按匿名与不同账号分别保留最近 **540 部**已推荐作品用于去重。
 
 ## 快速上手
 
-底部导航为「首页 / 发现 / 片单 / 我的」，搜索从首页或发现的搜索栏进入独立页面。
+底部导航为「首页 / 发现 / 片单 / 我的」，点击首页或发现顶部搜索栏进入搜索页。
 
-1. 安装后从「首页」或「发现」选剧，也可点击搜索栏输入剧名。
-2. 进入详情，选择集数开始播放；首页「继续观看」或「我的 → 观看历史」可继续上次的集数与位置。
-3. 轻点画面显示或隐藏控件，双击暂停或继续。竖屏上下滑动切集，左右滑动快退或快进，松手跳转。横屏可在手势设置中开启或关闭横滑调进度。横竖屏都可以拖动进度条。点击底部剧名打开详情，返回后接着播放（横屏点顶部剧名从左侧展开详情）。点击右下角「倍速」选择播放速度。播放中长按画面可临时加速，移动手指仍保持该速度，松手恢复。
-4. 在详情页或播放器点星标即可收藏。未登录时收藏到本机，登录后新增收藏写入账号。片单合并展示两处收藏，取消收藏会同时移除本机和当前账号中对应的记录。详情页「相关作品」里的待上线作品显示预计上线日期，可直接预约。
-5. 到「我的 → 软件设置 → 播放设置」调整自动连播、下一集预加载和「返回桌面时自动进入画中画」。自动画中画默认关闭，播放时也可以手动点「小窗播放」。
-6. 到「我的 → 账号与隐私」登录个人账号；只有一部手机时选择「在本机打开官网登录」，待页面加载后点「打开官网登录窗口」，自行完成官方验证后点上方「完成登录」。也可在另一台设备的红果 App 中扫码确认。
-
-若显示“官网已登录，手机云账号未接通”，官网会话已加密保留，可直接重试账号资料；点击“复制诊断信息”可提供不含凭据与身份值的结构摘要。此状态不读取或写入手机云片单。
-
-应用需要联网访问上游内容源，无需填写服务器地址。切到后台会停止播放与预加载。
+1. 在「首页」或「发现」挑选短剧，进入详情页或直接点播，首页「继续观看」可延续上次集数与进度。
+2. 播放中轻点显示/隐藏控件，双击暂停或继续；长按画面临时加速，**保持长按同时下滑即可锁定该倍速**（暂停与切集保持有效，再次长按下滑或手动切换倍速即可取消）。
+3. 在详情页「缓存」或播放器「更多设置 → 缓存剧集」打开选集抽屉，支持拖拽滑动连选与端点区间多选，后台前台服务会自动排队下载并支持断点续传。
+4. 在「片单 → 缓存」或「我的 → 离线缓存 / 下载管理」查看已缓存剧集与进度，也可在「下载设置」中调整保存目录、并发数（1–3 集）、仅 Wi-Fi 下载与 `.nomedia` 相册隐藏开关。
+5. 到「我的 → 账号与隐私」登录个人红果账号（网页登录、扫码或验证码）；到「我的 → 关于软件」查看项目源码链接、开源协议与检查应用更新。
 
 ## 在线更新
 
-打开「**我的 → 检查更新**」即可手动检查。开启启动检查后，每次重新启动应用会在后台检查一次，有兼容的新版本才弹窗；没有新版或检查失败时保持安静。普通前后台切换和旋转屏幕不会重复检查，手动检查不受启动开关限制。
+打开「**我的 → 关于软件 → 检查更新**」可手动检查更新；开启「启动时检查更新」后，冷启动会在后台静默检查一次，仅在存在兼容新版时提示。
 
-发现新版后，点击「下载更新」才开始下载。下载完成会校验文件大小、SHA-256、包名、版本、最低系统要求与签名，再交给 Android 系统确认安装。首次更新可能需要允许本应用安装来自此来源的应用。
+- 更新清单与 APK 均直接从本仓库 [cdz-hy/hongguo-android Releases](https://github.com/cdz-hy/hongguo-android/releases) 通过匿名 HTTPS 获取，已精简移除第三方镜像/加速通道配置。
+- 安装前客户端会严格校验文件大小、SHA-256、`applicationId`、`versionCode`、`minSdk` 与安装签名证书，校验通过后交由 Android 系统确认安装。
+- 如需体验测试构建，可在「我的 → 关于软件」中开启「参与 Beta 版本更新」。[正式版更新清单](https://github.com/cdz-hy/hongguo-android/releases/latest/download/update.json)
 
-更新窗口可手动指定线路，选择保存在本机。自动模式依次尝试 GitHub 直连、`gh-proxy.com`、`ghfast.top` 和 `gh.monlor.com`。下载中断或取消后会保留已下载的部分，重试同一版本时，支持续传的线路会接着下载。安装包下载完成后仍会校验完整性和签名。
+## 播放、离线缓存与本机数据
 
-应用默认通过 `update.json` 检查正式版。手机版可在「我的 → 关于软件」开启「参与 Beta 版本更新」，同时检查预发行版。应用会提示 `versionCode` 更高且兼容当前系统的版本。关闭 Beta 更新后，已安装的 Beta 可在正式版的 `versionCode` 更高时覆盖升级。 [GitHub Releases](https://github.com/OOIUa/hongguo-android/releases) · [正式版更新清单](https://github.com/OOIUa/hongguo-android/releases/latest/download/update.json)
-
-## 播放、缓存与本机数据
-
-- **渐进播放**：常见非碎片 CENC MP4 使用 Range 按需取块并在本机处理，首帧无需等待整集下载。不支持此路径的媒体会回退为整集下载、处理后播放；实际效果取决于片源、编码、封装与网络。
-- **本机记录**：收藏、历史、播放偏好与缓存保存在应用私有目录，无需广泛文件访问权限。历史在实际渲染首帧后记录，准备失败不会记为已观看。
-- **账号记录**：个人会话和账户片单加密保存在本机，退出或切换账号隔离数据。原本机记录不会自动上传；登录后新增收藏会写入账号，取消收藏会移除本机和当前账号中对应的收藏。短信可能需要官网验证，收藏与跨设备续播需用本人账号核对。
-- **缓存用途**：用于播放加速，可能随会话结束或空间策略被清理，不作为永久离线保存。目前仅支持前台播放，未提供后台播放服务或批量离线下载。
-
-<details>
-<summary>预加载与缓存额度</summary>
-
-下一集预加载仅在应用处于前台、开关开启、当前集已渲染首帧且缓冲至少 5 秒后启动。除索引与样本探测外，额外预热最多 512 KiB 的文件前段；关闭开关或切到后台后停止预加载。
-
-渐进缓存与完整缓存各有独立的 512 MiB 额度。不完整的渐进缓存会在会话关闭时清除，缓存也可能按空间策略淘汰。调整倍速保留当前播放位置和暂停状态，并在切集、连播及再次打开应用时继续使用。
-
-</details>
+- **渐进播放与完整回退**：支持的 MP4 片源通过 HTTP Range 按需取块并在本机完成处理；不兼容片源自动回退为整集缓存后播放。
+- **离线缓存目录**：用户主动发起的剧集缓存默认保存在 `内部存储 / Download / hongguo/<剧名>/第N集.mp4`（也可选择应用私有目录或自定义 SAF 目录），`仅保留至少设定空间` 以上时才会继续写入。
+- **隐私与相册隐藏**：在「下载设置」中开启「隐藏出相册 (`.nomedia`)」会在缓存根目录及各剧集目录写入 `.nomedia` 并触发媒体库刷新，关闭则会清理对应 `.nomedia` 并恢复扫描。
+- **本机与账号隔离**：个人会话和账号片单加密保存在应用私有存储，退出或切换账号自动隔离，不会擅自上传本机游客记录。
 
 ## 源码构建
 
 ### 环境准备
 
 - JDK **17 或 21**。
-- Android SDK **Platform 36**，通过 `ANDROID_HOME` 或本机 `local.properties` 中的 `sdk.dir` 指定 SDK 位置。
-- 仓库已包含 **Gradle Wrapper**；首次构建需要联网下载 Gradle 与依赖。也可使用 Android Studio 打开项目。
+- Android SDK **Platform 36**（通过 `ANDROID_HOME` 或 `local.properties` 的 `sdk.dir` 指定）。
+- 项目内置 Gradle Wrapper，支持 Windows / Linux / macOS 构建。
 
 ```bash
-git clone https://github.com/OOIUa/hongguo-android.git
+git clone https://github.com/cdz-hy/hongguo-android.git
 cd hongguo-android
 ```
 
-Windows / PowerShell：
+Windows / PowerShell 构建调试包、单元测试与 Lint 检查：
 
 ```powershell
 .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
-Linux / macOS：
-
-```bash
-chmod +x gradlew
-./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
-```
-
-APK 产物：`app/build/outputs/apk/debug/app-debug.apk`。
-
-有 Android 设备或模拟器时，可运行设备测试：
+构建 Release 安装包：
 
 ```powershell
-.\gradlew.bat :app:connectedDebugAndroidTest
+.\gradlew.bat :app:assembleRelease
 ```
 
-Linux / macOS 使用 `./gradlew` 执行同一任务。联网用例会访问真实上游内容并下载视频，可用性与耗时取决于网络和内容源。
+规范化输出文件名（含版本与构建类型）：
 
-> 当前发布包沿用既有测试签名。自行构建时自动生成的其他测试密钥无法覆盖现有安装。发布须保留同一密钥并核对 [公开证书指纹](release-signing.sha256)；构建发布资产、对应源码和更新清单的步骤见 [发布指南](RELEASING.md)。
+- Debug APK：`app/build/outputs/apk/debug/hongguo-lite-v0.10.0-debug.apk`
+- Release APK：`app/build/outputs/apk/release/hongguo-lite-v0.10.0-release.apk`（未签名配置时为 `hongguo-lite-v0.10.0-release-unsigned.apk`）
+- 发布资产打包脚本：执行 `pwsh -File scripts/prepare-release.ps1` 将生成 `hongguo-lite-v0.10.0.apk`、`hongguo-lite-v0.10.0-source.zip`、`update.json` 与 `SHA256SUMS-v0.10.0.txt`，详见 [发布指南](RELEASING.md)。
 
 ### 项目结构
 
 ```text
 app/src/
 ├── main/
-│   ├── java/com/hongguo/android/  # Compose 界面、播放、收藏历史与在线更新
-│   ├── java/com/hongguo/api/      # Java 请求、签名与媒体处理核心
-│   └── assets/                   # 上游参数与许可证通知
-├── test/                         # JVM 回归测试
-└── androidTest/                  # Android 设备与播放验证
-scripts/prepare-release.ps1       # 发布资产生成脚本
+│   ├── java/com/hongguo/android/   # Compose 界面、播放器、搜索、主题与在线更新
+│   ├── java/com/hongguo/account/   # 个人红果账号会话、云端片单与评论
+│   ├── java/com/hongguo/download/  # 离线缓存队列、通知服务、SAF/公开目录与存储管理
+│   ├── java/com/hongguo/tv/        # Android TV 遥控器适配界面
+│   ├── java/com/hongguo/api/       # Java 请求、签名、媒体解密与渐进流核心
+│   └── assets/                     # 上游参数与开源许可证文本
+├── test/                           # JVM 单元测试
+└── androidTest/                    # Android 设备/Compose 测试
+scripts/prepare-release.ps1         # 规范化发布产物与清单生成脚本
 ```
 
-### 验证范围
+## 来源、开源协议与使用声明
 
-[验证记录](VALIDATION.md) 包含构建、静态检查、模拟器回归及覆盖更新的数据保留记录。实体手机、Android 8–15 设备及全部编码 / MP4 布局尚未全面验证，账号功能的实际登录与同步结果需由本人核对。
-
-## 常见问题
-
-**需要部署后端或安装 Node.js / FFmpeg 吗？**
-
-不需要。请求、签名、媒体处理、缓存与播放在 APK 内执行，手机仍需联网访问内容源。
-
-**为什么有些剧集需要等待较久？**
-
-支持渐进播放的片源可以边播边缓存；不兼容时会先下载整集并处理。网络、上游响应与媒体格式都会影响准备时间，不能保证所有片源都能立即起播。
-
-**能离线保存剧集或同步收藏吗？**
-
-缓存仅用于播放加速，不提供永久离线保存。登录个人账号后可读取云端片单，并主动开启本次观看进度上报。本机旧记录不会自动上传，历史与预约按固定批次读取。卸载或清除应用数据会删除本机记录。
-
-**播放提示“匿名播放设备注册失败”或“空响应”？**
-
-0.7.34 起，播放接口返回空正文、现有备用请求也未取得片源时，客户端会自动尝试官网向访客开放的同一集。正片、推荐预览与下一集预加载都支持这个回退。官网未开放该集时会给出提示。遇到注册失败、明确拒绝或要求稍后重试时，本次取源会停止。
-
-**为什么官网能打开，应用却提示未取得分集列表？**
-
-官网页面可能只列出少量预览集。应用通过目录接口读取搜索结果和完整选集，详情暂时不可用时请稍后重试。官网访客播放仍可作为已知分集的备用片源。
-
-**怎么切换界面主题？**
-
-打开「我的」，点右上角齿轮或「设置」，进入「主题样式」即可切换，选择即时生效并会记住。三套主题的页面布局不同：暖白精修为经典布局，沉浸暗场首页可上下滑动刷剧，内容卡片以热度榜和瀑布流为主。主题选择只在首次打开 0.7.4 时出现一次，选“暂不选择”会保留当前主题。播放页始终为深色，三套主题共用。
-
-**更新下载失败怎么办？**
-
-在更新窗口切换线路重试，或从本文的 APK 下载链接手动覆盖安装。保留旧版应用数据，避免先卸载。
-
-**如何反馈问题？**
-
-请在 [Issues](https://github.com/OOIUa/hongguo-android/issues) 提供应用版本、Android 版本、手机型号、复现步骤与错误截图。播放问题可补充剧名和集数，方便定位。
-
-## 来源与许可证
-
-本 Android 应用按 **GPL-3.0-only** 分发。协议与媒体核心参考 [sunnysky123/hongguo-web](https://github.com/sunnysky123/hongguo-web)，其中部分实现注明来自 [jackotom/hongguo-drama](https://github.com/jackotom/hongguo-drama)；保留原有来源注释及 MIT / GPL 通知。
-
-完整条款、来源版本与改动说明见 [LICENSE](LICENSE) 和 [第三方通知](THIRD_PARTY_NOTICES.md)。发布 APK 时应同时提供该版本对应的完整源码与构建文件。
+1. **原仓库致谢与派生说明**：本仓库 [cdz-hy/hongguo-android](https://github.com/cdz-hy/hongguo-android) 基于原开源项目 [OOIUa/hongguo-android](https://github.com/OOIUa/hongguo-android) 优化完善，保留并延续其代码架构与安全边界，同时感谢上游协议与生态贡献项目（包括但不限于 `sunnysky123/hongguo-web`、`jackotom/hongguo-drama`、`tsukiyo-zero/hongguoTV`、`LiuWQ0809/hongguo-android`、`Amor5207/lvguo-core`、`jycao2/hongguoTV`、`N3urda/hongguoTV` 等）。
+2. **开源许可证**：本项目继续严格遵守原仓库的 **GPL-3.0-only** 开源协议分发。完整协议条款与第三方版权/源码改动说明请见 [LICENSE](LICENSE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。任何二次分发或发布二进制 APK 时，必须同步开放该版本对应的完整源码与构建配置。
+3. **互联网道德与合规须知**：
+   - 本软件为免费、开源的纯净客户端，不包含广告、追踪模块或商业收费功能，也不提供任何服务端资源存储。
+   - 所有网络请求、媒体解析与本地缓存均在用户个人设备上完成，**仅供个人技术学习、研究与自用**，严禁用于任何商业盈利、恶意爬取或违法违规用途。
+   - 请遵守所在地区法律法规及内容平台服务协议，尊重原作者、开源贡献者与影视版权方权益，支持正版内容。若权益方认为项目内容不妥，请随时联系处理。
 
 ## Star History
 
-<a href="https://www.star-history.com/#OOIUa/hongguo-android&Date">
+<a href="https://www.star-history.com/#cdz-hy/hongguo-android&Date">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=OOIUa/hongguo-android&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=OOIUa/hongguo-android&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=OOIUa/hongguo-android&type=Date" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=cdz-hy/hongguo-android&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=cdz-hy/hongguo-android&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=cdz-hy/hongguo-android&type=Date" />
   </picture>
 </a>
