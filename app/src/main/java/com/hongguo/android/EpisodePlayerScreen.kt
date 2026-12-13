@@ -326,7 +326,9 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     var showComments by rememberSaveable(detail.id) { mutableStateOf(false) }
     var showDownload by remember(detail.id) { mutableStateOf(false) }
     if (showDownload) DownloadSheetHost(
-        DramaCard(detail.id, detail.title, detail.cover, detail.episodes.size, detail.summary), detail,
+        DramaCard(detail.id, detail.title, detail.cover, detail.episodes.size, detail.summary),
+        detail,
+        currentEpisodeIndex = state.episodePosition,
     ) { showDownload = false }
     val dismissComments = { showComments = false }
     var showMore by rememberSaveable(detail.id) { mutableStateOf(false) }

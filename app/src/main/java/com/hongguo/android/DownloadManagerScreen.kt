@@ -88,7 +88,14 @@ private fun OfflineCacheContent(
     bottomPadding: Dp,
 ) {
     val state by downloads.state.collectAsStateWithLifecycle()
-    var tab by remember { mutableIntStateOf(0) }
+    // Open directly on 已缓存 when nothing is currently queued so cached dramas are shown immediately.
+    var userPickedTab by remember { mutableStateOf(false) }
+    var tab by remember { mutableIntStateOf(if (state.queueTasks.isEmpty() && state.dramas.isNotEmpty()) 1 else 0) }
+    LaunchedEffect(state.queueTasks.isEmpty(), state.dramas.isNotEmpty()) {
+        if (!userPickedTab && state.queueTasks.isEmpty() && state.dramas.isNotEmpty()) {
+            tab = 1
+        }
+    }
     var openedSeries by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { downloads.reconcileMissingFiles() }
     val group = state.dramas.firstOrNull { it.drama.card.id == openedSeries }
@@ -109,8 +116,14 @@ private fun OfflineCacheContent(
             modifier = Modifier.fillMaxWidth().clip(CircleShape),
         ) {
             Row(Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                ManagerTab("正在缓存 (${state.queueTasks.size})", tab == 0, "downloads_tab_queue", Modifier.weight(1f)) { tab = 0 }
-                ManagerTab("已缓存 (${state.completedSeriesCount} 部)", tab == 1, "downloads_tab_done", Modifier.weight(1f)) { tab = 1 }
+                ManagerTab("正在缓存 (${state.queueTasks.size})", tab == 0, "downloads_tab_queue", Modifier.weight(1f)) {
+                    userPickedTab = true
+                    tab = 0
+                }
+                ManagerTab("已缓存 (${state.completedSeriesCount} 部)", tab == 1, "downloads_tab_done", Modifier.weight(1f)) {
+                    userPickedTab = true
+                    tab = 1
+                }
             }
         }
         if (tab == 0) QueueList(state, downloads, bottomPadding)
@@ -204,12 +217,21 @@ private fun QueueList(state: DownloadUiState, downloads: DownloadViewModel, bott
         EmptyHint(AppIcons.Download, "没有正在缓存的剧集")
         return
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         val speed = if (state.totalSpeedBytesPerSec > 0) " · ${CacheStorage.formatBytes(state.totalSpeedBytesPerSec)}/s" else ""
-        Text("共 ${state.queueTasks.size} 项$speed", color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
-        TextButton(onClick = downloads::pauseAll) { Text("全部暂停") }
-        TextButton(onClick = downloads::resumeAll) { Text("全部开始") }
-        TextButton(onClick = { confirmClear = true }) { Text("清空") }
+        Text(
+            "共 ${state.queueTasks.size} 项$speed",
+            color = Muted,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        val hasRunning = state.queueTasks.any { it.status.isQueuedOrActive }
+        val hasResumable = state.queueTasks.any { it.status.canResume }
+        if (hasRunning) SmallAction("全部暂停", downloads::pauseAll)
+        if (hasResumable) SmallAction("全部继续", downloads::resumeAll)
+        DangerAction("清空") { confirmClear = true }
     }
     LazyColumn(contentPadding = PaddingValues(bottom = bottomPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(state.queueTasks, key = { it.key }) { task -> QueueRow(task, downloads) }
@@ -271,15 +293,17 @@ private val DangerRedSoft: Color @Composable get() =
     if (Canvas.luminance() < 0.45f) Color(0x33FF7A75) else Color(0x14D92D20)
 
 @Composable
-private fun DangerAction(label: String, onClick: () -> Unit) {
-    Surface(shape = CircleShape, color = DangerRedSoft, modifier = Modifier.clip(CircleShape).clickable(onClick = onClick)) {
+private fun DangerAction(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    val bg = if (enabled) DangerRedSoft else Cream.copy(alpha = 0.6f)
+    val fg = if (enabled) DangerRed else Muted.copy(alpha = 0.55f)
+    Surface(shape = CircleShape, color = bg, modifier = Modifier.clip(CircleShape).clickable(enabled = enabled, onClick = onClick)) {
         Row(
             Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Icon(AppIcons.Delete, null, tint = DangerRed, modifier = Modifier.size(13.dp))
-            Text(label, color = DangerRed, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Icon(AppIcons.Delete, null, tint = fg, modifier = Modifier.size(13.dp))
+            Text(label, color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -308,8 +332,9 @@ private fun CachedList(
                     )
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(group.drama.card.title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        val totalEpisodes = maxOf(group.drama.card.episodeCount, group.drama.detail.episodes.size, group.completedEpisodes.size)
                         Text(
-                            "已缓存 ${group.completedEpisodes.size}/${group.drama.card.episodeCount} 集 · ${CacheStorage.formatBytes(group.totalBytes)}",
+                            "已缓存 ${group.completedEpisodes.size}/$totalEpisodes 集 · ${CacheStorage.formatBytes(group.totalBytes)}",
                             color = Muted, fontSize = 12.sp,
                         )
                     }
@@ -344,26 +369,41 @@ private fun DramaOfflineEpisodes(
     var confirmDelete by remember { mutableStateOf(false) }
     var showAdd by remember { mutableStateOf(false) }
     val episodes = group.completedEpisodes.sortedBy { it.episodeIndex }
+    val totalEpisodes = maxOf(card.episodeCount, detail.episodes.size, episodes.size)
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         SmallAction("返回", onBack)
         Spacer(Modifier.width(10.dp))
-        Text(card.title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+            Text(card.title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                "已缓存 ${episodes.size}/$totalEpisodes 集 · ${CacheStorage.formatBytes(group.totalBytes)}",
+                color = Muted,
+                fontSize = 11.sp,
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
         SmallAction(if (selecting) "退出多选" else "多选") {
             selecting = !selecting
             picked = emptySet()
         }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        SmallAction("继续缓存更多") { showAdd = true }
-        if (selecting) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!selecting) {
+            SmallAction("继续缓存更多") { showAdd = true }
+        } else {
             // 全选 flips to 取消全选 once every episode is picked, so the same button undoes it.
             val allPicked = episodes.isNotEmpty() && picked.size >= episodes.size
             SmallAction(if (allPicked) "取消全选" else "全选") {
                 picked = if (allPicked) emptySet() else episodes.mapTo(LinkedHashSet()) { it.episodeId }
             }
-            DangerAction(if (picked.isEmpty()) "删除所选" else "删除所选 (${picked.size})") {
-                if (picked.isNotEmpty()) confirmDelete = true
+            Spacer(Modifier.weight(1f))
+            DangerAction(
+                label = if (picked.isEmpty()) "删除所选" else "删除所选 (${picked.size})",
+                enabled = picked.isNotEmpty(),
+            ) {
+                confirmDelete = true
             }
         }
     }
@@ -381,7 +421,23 @@ private fun DramaOfflineEpisodes(
                     else model.openOfflineDrama(card, detail, detail.episodes.indexOfFirst { it.id == record.episodeId }.coerceAtLeast(0))
                 },
             ) {
-                Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (selecting) {
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(if (on) Orange else Color.Transparent)
+                                .border(1.5.dp, if (on) Orange else Muted.copy(alpha = 0.55f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (on) Icon(AppIcons.Check, null, tint = OnOrange, modifier = Modifier.size(13.dp))
+                        }
+                    }
                     Text("第${record.episodeIndex}集", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     Text(
                         listOf(record.actualQualityLabel.ifBlank { record.quality }, CacheStorage.formatBytes(record.fileSizeBytes)).filter { it.isNotBlank() }.joinToString(" · "),

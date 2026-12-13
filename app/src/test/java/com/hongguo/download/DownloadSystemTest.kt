@@ -144,4 +144,22 @@ class DownloadSystemTest {
         assertEquals(setOf("e2", "e3", "e4"), DragSelectRangeMath.applyEndpointRange(emptySet(), ids, all, 3, 1))
         assertEquals(emptySet<String>(), DragSelectRangeMath.applyEndpointRange(emptySet(), ids, all, 0, 99))
     }
+
+    @Test
+    fun pickNextBatchAdvancesFromStartSkipsUncachedAndWrapsWhenNeeded() {
+        val ids = (1..8).map { "e$it" }
+        val selectable = setOf("e1", "e2", "e4", "e5", "e7", "e8") // e3, e6 already cached
+
+        // Starting from index 2 (e3) picks the next 3 selectable episodes: e4, e5, e7
+        val first = DragSelectRangeMath.pickNextBatch(emptySet(), ids, selectable, startPos = 2, count = 3)
+        assertEquals(setOf("e4", "e5", "e7"), first)
+
+        // Calling again picks remaining selectable episodes, wrapping to e1 and e2
+        val second = DragSelectRangeMath.pickNextBatch(first, ids, selectable, startPos = 2, count = 3)
+        assertEquals(selectable, second)
+
+        // Invalid start index falls back to start of list
+        val fromStart = DragSelectRangeMath.pickNextBatch(emptySet(), ids, selectable, startPos = -1, count = 2)
+        assertEquals(setOf("e1", "e2"), fromStart)
+    }
 }

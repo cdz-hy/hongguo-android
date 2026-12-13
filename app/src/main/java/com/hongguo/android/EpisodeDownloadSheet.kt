@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,21 +16,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,21 +36,24 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -59,13 +61,12 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.runtime.withFrameMillis
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.hongguo.download.DownloadSettings
 import com.hongguo.download.DownloadTaskStatus
 import com.hongguo.download.DownloadUiState
 import com.hongguo.download.DownloadViewModel
@@ -75,8 +76,17 @@ import com.hongguo.download.estimateDownloadBytes
 import com.hongguo.download.matchesRequestedQuality
 import com.hongguo.download.normalizeQualityToken
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 private val QualityChoices = listOf("" to "自动最佳", "1080p" to "1080P", "720p" to "720P", "480p" to "480P")
+private const val QUICK_BATCH_COUNT = 20
+private const val EPISODE_SEGMENT_SIZE = 50
+
+private enum class PickerSelectionMode(val label: String) {
+    TAP("点选"),
+    DRAG("滑动连选"),
+    ENDPOINT("端点连选"),
+}
 
 /** An episode can be picked unless it is already cached at the requested quality or queued at it. */
 internal fun isEpisodeDownloadSelectable(record: EpisodeDownloadRecord?, quality: String): Boolean = when {
@@ -92,7 +102,12 @@ internal fun isEpisodeDownloadSelectable(record: EpisodeDownloadRecord?, quality
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun DownloadSheetHost(card: DramaCard, detail: DramaDetail?, onDismiss: () -> Unit) {
+internal fun DownloadSheetHost(
+    card: DramaCard,
+    detail: DramaDetail?,
+    currentEpisodeIndex: Int = -1,
+    onDismiss: () -> Unit,
+) {
     val model: HongguoViewModel = viewModel()
     val downloads: DownloadViewModel = viewModel()
     val state by downloads.state.collectAsStateWithLifecycle()
@@ -114,7 +129,7 @@ internal fun DownloadSheetHost(card: DramaCard, detail: DramaDetail?, onDismiss:
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = Canvas) {
         val ready = loaded
         when {
-            ready != null -> EpisodeDownloadPicker(card, ready, state, downloads, onDismiss)
+            ready != null -> EpisodeDownloadPicker(card, ready, currentEpisodeIndex, state, downloads, onDismiss)
             error != null -> Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
                 Text(error.orEmpty(), color = Muted, fontSize = 14.sp)
             }
@@ -129,6 +144,7 @@ internal fun DownloadSheetHost(card: DramaCard, detail: DramaDetail?, onDismiss:
 private fun EpisodeDownloadPicker(
     card: DramaCard,
     detail: DramaDetail,
+    currentEpisodeIndex: Int,
     state: DownloadUiState,
     downloads: DownloadViewModel,
     onDismiss: () -> Unit,
@@ -137,8 +153,7 @@ private fun EpisodeDownloadPicker(
     val ids = remember(episodes) { episodes.map { it.id } }
     var quality by remember { mutableStateOf(normalizeQualityToken(state.settings.defaultQuality)) }
     var selected by remember(detail.id) { mutableStateOf<Set<String>>(emptySet()) }
-    var quickMode by remember { mutableStateOf(false) }
-    var endpointMode by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf(PickerSelectionMode.TAP) }
     var endpointStart by remember { mutableIntStateOf(-1) }
     var showRange by remember { mutableStateOf(false) }
 
@@ -148,8 +163,10 @@ private fun EpisodeDownloadPicker(
     }
     // Quality changes can make an already-selected episode unavailable.
     val effective = remember(selected, selectable) { selected.filterTo(LinkedHashSet()) { it in selectable } }
+    val allSelectablePicked = selectable.isNotEmpty() && effective.size >= selectable.size
 
     val gridState = rememberLazyGridState()
+    val coroutineScope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     var pointer by remember { mutableStateOf<Offset?>(null) }
     var gridHeight by remember { mutableIntStateOf(0) }
@@ -158,6 +175,16 @@ private fun EpisodeDownloadPicker(
     var lastPos by remember { mutableIntStateOf(-1) }
     var base by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selecting by remember { mutableStateOf(true) }
+
+    val quickMode = mode == PickerSelectionMode.DRAG
+    val endpointMode = mode == PickerSelectionMode.ENDPOINT
+
+    // Open near the currently watched episode so long dramas do not require manual scrolling first.
+    LaunchedEffect(detail.id) {
+        if (currentEpisodeIndex in episodes.indices && currentEpisodeIndex >= 10) {
+            gridState.scrollToItem((currentEpisodeIndex - 5).coerceAtLeast(0))
+        }
+    }
 
     fun indexAt(point: Offset): Int? = gridState.layoutInfo.visibleItemsInfo.firstOrNull {
         point.x >= it.offset.x && point.x < it.offset.x + it.size.width &&
@@ -233,43 +260,205 @@ private fun EpisodeDownloadPicker(
     val chosen = remember(effective, episodes) { episodes.filter { it.id in effective } }
     val estimate = estimateDownloadBytes(chosen, detail.id, quality, state.sizeModel)
     val free = state.storageSummary.availableBytes
+    val completedCount = state.completedCountForSeries(detail.id)
+    val segments = remember(episodes) {
+        if (episodes.size <= EPISODE_SEGMENT_SIZE) emptyList()
+        else (0 until episodes.size step EPISODE_SEGMENT_SIZE).map { start ->
+            val end = minOf(start + EPISODE_SEGMENT_SIZE - 1, episodes.lastIndex)
+            Triple(start, episodes[start].index, episodes[end].index)
+        }
+    }
+    val activeSegment by remember(segments) {
+        derivedStateOf {
+            if (segments.isEmpty()) -1
+            else (gridState.firstVisibleItemIndex / EPISODE_SEGMENT_SIZE).coerceIn(0, segments.lastIndex)
+        }
+    }
+    val wide = isWideLayout()
 
     Column(
         Modifier.fillMaxWidth().fillMaxHeight(0.9f).navigationBarsPadding().padding(horizontal = 16.dp)
             .testTag("episode_download_sheet"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("缓存《${detail.title.ifBlank { card.title }}》", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        Text(
-            "共 ${episodes.size} 集 · 已缓存 ${state.completedCountForSeries(detail.id)} 集 · 保存到 ${state.storageSummary.displayPath}",
-            color = Muted, fontSize = 12.sp, maxLines = 2,
-        )
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            QualityChoices.forEach { (key, label) ->
-                SelectChip(label, quality == key) { quality = key }
+        // 1. Compact header: drama title + cached ratio
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "缓存《${detail.title.ifBlank { card.title }}》",
+                color = Ink,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = if (completedCount > 0) "已缓存 $completedCount/${episodes.size}" else "共 ${episodes.size} 集",
+                color = Muted,
+                fontSize = 12.sp,
+                maxLines = 1,
+            )
+        }
+
+        // 2. Quality segmented selector
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("画质", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Row(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Cream)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                QualityChoices.forEach { (key, label) ->
+                    SegmentedChoice(
+                        label = label,
+                        selected = quality == key,
+                        modifier = Modifier.weight(1f),
+                        onClick = { quality = key },
+                    )
+                }
             }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SelectChip("全选未缓存", false) { selected = selectable; endpointStart = -1 }
-            SelectChip("按区间", false) { showRange = true }
-            SelectChip("清空", false) { selected = emptySet(); endpointStart = -1 }
+
+        // 3. Selection mode segmented control + concise one-line guide
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("方式", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Cream)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    PickerSelectionMode.entries.forEach { entry ->
+                        SegmentedChoice(
+                            label = entry.label,
+                            selected = mode == entry,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                mode = entry
+                                endpointStart = -1
+                            },
+                        )
+                    }
+                }
+            }
+            val endpointAnchorActive = endpointMode && endpointStart in episodes.indices
+            Text(
+                text = when {
+                    endpointAnchorActive -> "已选起点第 ${episodes[endpointStart].index} 集，请点击终点集数"
+                    endpointMode -> "依次点击起点与终点集数，自动选中中间全部"
+                    quickMode -> "单指按住拖动即可连选，靠近上下边缘自动滚动"
+                    else -> "轻点勾选，长按拖动连选；绿色已缓存，蓝色队列中"
+                },
+                color = if (endpointAnchorActive) AccentInk else Muted,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ModeSwitch("滑动连选", quickMode, Modifier.weight(1f)) { quickMode = it; if (it) { endpointMode = false; endpointStart = -1 } }
-            ModeSwitch("端点连选", endpointMode, Modifier.weight(1f)) { endpointMode = it; endpointStart = -1; if (it) quickMode = false }
+
+        // 4. Quick batch actions: selection actions on the left, reset (清空) separated on the right
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                QuickActionPill(
+                    label = if (allSelectablePicked) "取消全选" else "全选未缓存",
+                    highlighted = allSelectablePicked,
+                    enabled = selectable.isNotEmpty(),
+                ) {
+                    selected = if (allSelectablePicked) emptySet() else selectable
+                    endpointStart = -1
+                }
+                QuickActionPill(
+                    label = "选 $QUICK_BATCH_COUNT 集",
+                    highlighted = false,
+                    enabled = selectable.size > effective.size,
+                ) {
+                    selected = DragSelectRangeMath.pickNextBatch(
+                        baseSelected = effective,
+                        orderedIds = ids,
+                        selectableIds = selectable,
+                        startPos = currentEpisodeIndex,
+                        count = QUICK_BATCH_COUNT,
+                    )
+                    endpointStart = -1
+                }
+                QuickActionPill(
+                    label = "按区间",
+                    highlighted = false,
+                    enabled = selectable.isNotEmpty(),
+                ) {
+                    showRange = true
+                }
+            }
+            QuickActionPill(
+                label = "清空",
+                highlighted = false,
+                enabled = chosen.isNotEmpty(),
+            ) {
+                selected = emptySet()
+                endpointStart = -1
+            }
         }
-        Text(
-            when {
-                endpointMode && endpointStart >= 0 -> "已选起点第 ${episodes[endpointStart].index} 集，再点一集即选中整段"
-                endpointMode -> "依次点击起点和终点集数，自动选中中间全部"
-                quickMode -> "单指按住拖动即可连选，靠近上下边缘自动滚动"
-                else -> "长按某一集后拖动连选，往回拖可取消；也可直接点选"
-            },
-            color = Muted, fontSize = 11.sp,
-        )
+
+        // 5. Fast segment navigator for long dramas (> 50 episodes)
+        if (segments.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                segments.forEachIndexed { segIdx, (startIdx, fromNum, toNum) ->
+                    val current = segIdx == activeSegment
+                    Surface(
+                        shape = CircleShape,
+                        color = if (current) SoftOrange else Color.Transparent,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .border(1.dp, if (current) AccentBorder else Line, CircleShape)
+                            .clickable {
+                                coroutineScope.launch { gridState.animateScrollToItem(startIdx) }
+                            },
+                    ) {
+                        Text(
+                            text = "$fromNum-$toNum",
+                            color = if (current) AccentInk else Muted,
+                            fontSize = 11.sp,
+                            fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // 6. Episode grid (5 columns on phone for clean 5/10-aligned rows)
         LazyVerticalGrid(
             state = gridState,
-            columns = GridCells.Adaptive(54.dp),
+            columns = if (wide) GridCells.Adaptive(58.dp) else GridCells.Fixed(5),
             userScrollEnabled = !quickMode && !dragging,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -300,30 +489,49 @@ private fun EpisodeDownloadPicker(
                 }
                 .testTag("episode_download_grid"),
         ) {
-            items(episodes, key = { it.id }) { episode ->
+            itemsIndexed(episodes, key = { _, ep -> ep.id }) { index, episode ->
                 val record = state.recordFor(detail.id, episode.id)
-                val index = ids.indexOf(episode.id)
                 EpisodeCell(
                     number = episode.index,
                     record = record,
                     selectable = episode.id in selectable,
                     selected = episode.id in effective,
                     anchor = endpointMode && endpointStart == index,
+                    currentWatching = index == currentEpisodeIndex,
                     onClick = { onCellTap(index) },
                 )
             }
         }
-        Surface(color = CardSurface, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().border(1.dp, Line, RoundedCornerShape(18.dp))) {
-            Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+
+        // 7. Bottom summary & confirm bar
+        Surface(
+            color = CardSurface,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth().border(1.dp, Line, RoundedCornerShape(18.dp)),
+        ) {
+            Row(
+                Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        if (chosen.isEmpty()) "未选择剧集" else "已选 ${chosen.size} 集 · 预计约 ${CacheStorage.formatBytes(estimate)}",
-                        color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                        text = if (chosen.isEmpty()) "请选择要缓存的剧集"
+                        else "已选 ${chosen.size} 集 · 预计约 ${CacheStorage.formatBytes(estimate)}",
+                        color = Ink,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     val short = chosen.isNotEmpty() && free > 0 && estimate > free
                     Text(
-                        "可用空间 ${CacheStorage.formatBytes(free)}" + if (short) "，可能不足" else "",
-                        color = if (short) StatusWarn else Muted, fontSize = 11.sp,
+                        text = if (short) "可用 ${CacheStorage.formatBytes(free)}（空间可能不足）"
+                        else "可用 ${CacheStorage.formatBytes(free)} · ${state.storageSummary.displayPath}",
+                        color = if (short) StatusWarn else Muted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Surface(
@@ -336,8 +544,11 @@ private fun EpisodeDownloadPicker(
                         },
                 ) {
                     Text(
-                        "开始缓存", color = if (chosen.isEmpty()) Muted else OnOrange, fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                        text = "开始缓存",
+                        color = if (chosen.isEmpty()) Muted else OnOrange,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
                     )
                 }
             }
@@ -363,6 +574,7 @@ private fun EpisodeCell(
     selectable: Boolean,
     selected: Boolean,
     anchor: Boolean,
+    currentWatching: Boolean,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(12.dp)
@@ -382,36 +594,108 @@ private fun EpisodeCell(
     }
     Box(
         Modifier.aspectRatio(1f).clip(shape).background(bg)
-            .then(if (anchor) Modifier.border(BorderStroke(2.dp, Orange), shape) else Modifier)
+            .then(
+                when {
+                    anchor -> Modifier.border(BorderStroke(2.dp, Orange), shape)
+                    currentWatching && !selected -> Modifier.border(BorderStroke(1.dp, AccentBorder), shape)
+                    else -> Modifier
+                },
+            )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(number.toString(), color = fg.copy(alpha = if (selectable || selected) 1f else 0.75f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        if (done && !selected) Icon(AppIcons.Check, null, tint = StatusOk, modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(11.dp))
-        if (busy && !selected) Icon(AppIcons.Download, null, tint = StatusBlue, modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(11.dp))
+        Text(
+            text = number.toString(),
+            color = fg.copy(alpha = if (selectable || selected) 1f else 0.75f),
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        if (done && !selected) {
+            Icon(AppIcons.Check, null, tint = StatusOk, modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(11.dp))
+        }
+        if (busy && !selected) {
+            Icon(AppIcons.Download, null, tint = StatusBlue, modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(11.dp))
+        }
+        if (currentWatching && !selected) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 4.dp)
+                    .size(4.dp)
+                    .clip(CircleShape)
+                    .background(Orange),
+            )
+        }
     }
 }
 
 @Composable
-private fun SelectChip(label: String, active: Boolean, onClick: () -> Unit) {
+private fun SegmentedChoice(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(9.dp)
     Surface(
-        shape = CircleShape,
-        color = if (active) SoftOrange else CardSurface,
-        modifier = Modifier.clip(CircleShape).border(1.dp, if (active) Orange else Line, CircleShape).clickable(onClick = onClick),
+        shape = shape,
+        color = if (selected) CardSurface else Color.Transparent,
+        modifier = modifier
+            .clip(shape)
+            .then(if (selected) Modifier.border(1.dp, AccentBorder, shape) else Modifier)
+            .clickable(onClick = onClick),
     ) {
         Text(
-            label, color = if (active) AccentInk else Ink, fontSize = 13.sp,
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+            text = label,
+            color = if (selected) AccentInk else Muted,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 7.dp),
         )
     }
 }
 
 @Composable
-private fun ModeSwitch(label: String, checked: Boolean, modifier: Modifier, onChange: (Boolean) -> Unit) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = Ink, fontSize = 13.sp)
-        Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.heightIn(max = 28.dp))
+private fun QuickActionPill(
+    label: String,
+    highlighted: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val bg = when {
+        !enabled -> Cream.copy(alpha = 0.6f)
+        highlighted -> SoftOrange
+        else -> CardSurface
+    }
+    val borderColor = when {
+        !enabled -> Line.copy(alpha = 0.5f)
+        highlighted -> Orange
+        else -> Line
+    }
+    val textColor = when {
+        !enabled -> Muted.copy(alpha = 0.55f)
+        highlighted -> AccentInk
+        else -> Ink
+    }
+    Surface(
+        shape = CircleShape,
+        color = bg,
+        modifier = Modifier
+            .clip(CircleShape)
+            .border(1.dp, borderColor, CircleShape)
+            .clickable(enabled = enabled, onClick = onClick),
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 12.sp,
+            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+        )
     }
 }
 

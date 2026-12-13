@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -16,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -63,14 +65,15 @@ internal fun DownloadSettingsScreen(downloads: DownloadViewModel, onBack: () -> 
     ) {
         PageHeader("下载设置", "返回", "download_settings_back", onBack)
         SettingsCard("缓存位置") {
-            DownloadStorageMode.entries.forEach { mode ->
+            DownloadStorageMode.entries.forEachIndexed { idx, mode ->
+                if (idx > 0) SettingsDivider()
                 val active = settings.storageMode == mode
                 Row(
-                    Modifier.fillMaxWidth().selectable(active, role = Role.RadioButton) { choose(mode) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    Modifier.fillMaxWidth().selectable(active, role = Role.RadioButton) { choose(mode) }.padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RadioButton(selected = active, onClick = null)
-                    Column(Modifier.padding(start = 10.dp).weight(1f)) {
+                    Column(Modifier.padding(start = 10.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(mode.label, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         Text(
                             if (active && mode == DownloadStorageMode.SAF_TREE) settings.safTreeLabel.ifBlank { mode.summary } else mode.summary,
@@ -79,14 +82,21 @@ internal fun DownloadSettingsScreen(downloads: DownloadViewModel, onBack: () -> 
                     }
                 }
             }
-            HorizontalDivider(color = Line.copy(alpha = 0.55f), modifier = Modifier.padding(horizontal = 12.dp))
-            Text(
-                "当前：${state.storageSummary.displayPath}\n剩余空间 ${CacheStorage.formatBytes(state.storageSummary.availableBytes)}",
-                color = Muted, fontSize = 12.sp, modifier = Modifier.padding(12.dp),
-            )
+            SettingsDivider()
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(AppIcons.Folder, contentDescription = null, tint = Muted, modifier = Modifier.size(16.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(state.storageSummary.displayPath, color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text("可用空间 ${CacheStorage.formatBytes(state.storageSummary.availableBytes)}", color = Muted, fontSize = 11.sp)
+                }
+            }
         }
         SettingsCard("默认清晰度") {
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("" to "自动最佳", "1080p" to "1080P", "720p" to "720P", "480p" to "480P").forEach { (key, label) ->
                     OptionChip(label, normalizeQualityToken(settings.defaultQuality) == key) { downloads.updateSettings { it.copy(defaultQuality = key) } }
                 }
@@ -94,11 +104,21 @@ internal fun DownloadSettingsScreen(downloads: DownloadViewModel, onBack: () -> 
         }
         SettingsCard("网络与队列") {
             SwitchRow("仅 Wi-Fi 下缓存", "移动网络下自动暂停并等待 Wi-Fi", settings.wifiOnly) { v -> downloads.updateSettings { it.copy(wifiOnly = v) } }
-            SwitchRow("流量缓存前确认", "非 Wi-Fi 时加入任务先弹窗询问", settings.confirmCellular) { v -> downloads.updateSettings { it.copy(confirmCellular = v) } }
+            SettingsDivider()
+            SwitchRow(
+                title = "流量缓存前确认",
+                subtitle = if (settings.wifiOnly) "非 Wi-Fi 时先弹窗询问（关闭仅 Wi-Fi 后生效）" else "非 Wi-Fi 时加入任务先弹窗询问",
+                checked = settings.confirmCellular,
+            ) { v -> downloads.updateSettings { it.copy(confirmCellular = v) } }
+            SettingsDivider()
             SwitchRow("播放优先", "正在加载播放时暂缓下载，让出带宽", settings.prioritizeActivePlayback) { v -> downloads.updateSettings { it.copy(prioritizeActivePlayback = v) } }
+            SettingsDivider()
             SwitchRow("优先使用本地缓存播放", "已缓存的剧集直接离线播放", settings.preferLocalPlayback) { v -> downloads.updateSettings { it.copy(preferLocalPlayback = v) } }
+            SettingsDivider()
             SwitchRow("启动时自动继续", "重新打开应用后恢复未完成任务", settings.autoResumeOnLaunch) { v -> downloads.updateSettings { it.copy(autoResumeOnLaunch = v) } }
+            SettingsDivider()
             LabeledChips("同时下载数", listOf(1, 2, 3).map { it to "$it 集" }, settings.maxConcurrent) { n -> downloads.updateSettings { it.copy(maxConcurrent = n) } }
+            SettingsDivider()
             LabeledChips("最低保留空间", listOf(256L, 512L, 1024L, 2048L).map { it to if (it >= 1024) "${it / 1024} GB" else "$it MB" }, settings.minFreeSpaceMb) { n -> downloads.updateSettings { it.copy(minFreeSpaceMb = n) } }
         }
         SettingsCard("文件") {
@@ -129,6 +149,11 @@ internal fun DownloadSettingsScreen(downloads: DownloadViewModel, onBack: () -> 
             },
         )
     }
+}
+
+@Composable
+private fun SettingsDivider() {
+    HorizontalDivider(color = Line.copy(alpha = 0.55f), modifier = Modifier.padding(horizontal = 16.dp))
 }
 
 @Composable

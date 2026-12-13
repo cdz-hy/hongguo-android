@@ -332,4 +332,31 @@ internal object DragSelectRangeMath {
         currentPos = endPos,
         select = true,
     )
+
+    /** Picks up to [count] unselected, selectable episodes starting from [startPos], wrapping if needed. */
+    fun pickNextBatch(
+        baseSelected: Set<String>,
+        orderedIds: List<String>,
+        selectableIds: Set<String>,
+        startPos: Int,
+        count: Int,
+    ): Set<String> {
+        if (orderedIds.isEmpty() || count <= 0) return baseSelected
+        val from = if (startPos in orderedIds.indices) startPos else 0
+        val result = LinkedHashSet(baseSelected)
+        var added = 0
+        for (idx in from until orderedIds.size) {
+            val id = orderedIds[idx]
+            if (id in selectableIds && result.add(id)) {
+                if (++added >= count) return result
+            }
+        }
+        for (idx in 0 until from) {
+            val id = orderedIds[idx]
+            if (id in selectableIds && result.add(id)) {
+                if (++added >= count) return result
+            }
+        }
+        return result
+    }
 }

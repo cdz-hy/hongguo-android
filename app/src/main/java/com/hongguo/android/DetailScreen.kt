@@ -159,7 +159,7 @@ private fun CinemaDetailContent(
     val activeDownloadCount = remember(downloadState.episodesMap, card.id) {
         downloadState.episodesMap.values.count { it.seriesId == card.id && it.status.isQueuedOrActive }
     }
-    if (downloadOpen) DownloadSheetHost(card, detail) { downloadOpen = false }
+    if (downloadOpen) DownloadSheetHost(card, detail, currentEpisodeIndex = state.episodePosition) { downloadOpen = false }
 
     val episodes: LazyListScope.() -> Unit = {
         if (detail != null) {
@@ -169,14 +169,12 @@ private fun CinemaDetailContent(
                 range = range,
                 reverseOrder = reverseOrder,
                 downloadedEpisodeIds = downloadedEpisodeIds,
-                activeDownloadCount = activeDownloadCount,
                 onRange = { range = it },
                 onToggleSort = {
                     reverseOrder = !reverseOrder
                     range = -1
                 },
                 onPlay = model::playEpisode,
-                onDownload = { downloadOpen = true },
             )
         }
     }
@@ -372,8 +370,18 @@ private fun CinemaDetailContent(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp),
                     ) {
-                        DetailActions(card, detail, favorite, episodeLabel, state.loadingDetail, model, accountModel,
-                    onDownload = { downloadOpen = true })
+                        DetailActions(
+                            card = card,
+                            detail = detail,
+                            favorite = favorite,
+                            episodeLabel = episodeLabel,
+                            loading = state.loadingDetail,
+                            model = model,
+                            accountModel = accountModel,
+                            downloadedCount = downloadedEpisodeIds.size,
+                            activeDownloadCount = activeDownloadCount,
+                            onDownload = { downloadOpen = true },
+                        )
                     }
                 }
 
@@ -495,6 +503,8 @@ private fun DetailActions(
     loading: Boolean,
     model: HongguoViewModel,
     accountModel: AccountViewModel,
+    downloadedCount: Int = 0,
+    activeDownloadCount: Int = 0,
     onDownload: () -> Unit = {},
 ) {
     Row(
@@ -570,12 +580,18 @@ private fun DetailActions(
                 )
             }
         }
-        // Offline cache entry
+        // Single offline cache entry with live status
+        val cacheHighlighted = activeDownloadCount > 0 || downloadedCount > 0
+        val cacheLabel = when {
+            activeDownloadCount > 0 -> "缓存中"
+            downloadedCount > 0 -> "已存$downloadedCount"
+            else -> "缓存"
+        }
         Surface(
             onClick = onDownload,
             shape = RoundedCornerShape(14.dp),
-            color = CardSurface,
-            border = BorderStroke(1.dp, Line),
+            color = if (cacheHighlighted) SoftOrange else CardSurface,
+            border = BorderStroke(1.dp, if (cacheHighlighted) AccentBorder else Line),
             modifier = Modifier.heightIn(min = 48.dp).testTag("detail_download"),
         ) {
             Row(
@@ -583,8 +599,19 @@ private fun DetailActions(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Icon(AppIcons.Download, contentDescription = null, modifier = Modifier.size(20.dp), tint = Ink)
-                Text("缓存", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Icon(
+                    if (downloadedCount > 0 && activeDownloadCount == 0) AppIcons.DownloadDone else AppIcons.Download,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = if (cacheHighlighted) AccentInk else Ink,
+                )
+                Text(
+                    cacheLabel,
+                    color = if (cacheHighlighted) AccentInk else Ink,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
             }
         }
     }
@@ -640,11 +667,9 @@ private fun LazyListScope.detailEpisodes(
     range: Int,
     reverseOrder: Boolean,
     downloadedEpisodeIds: Set<String>,
-    activeDownloadCount: Int,
     onRange: (Int) -> Unit,
     onToggleSort: () -> Unit,
     onPlay: (Int) -> Unit,
-    onDownload: () -> Unit,
 ) {
     if (detail.episodes.isEmpty()) return
     val orderedIndices = if (reverseOrder) detail.episodes.indices.reversed() else detail.episodes.indices.toList()
@@ -694,24 +719,6 @@ private fun LazyListScope.detailEpisodes(
                     Icon(AppIcons.SwapVert, null, Modifier.size(14.dp), tint = Muted)
                     Text(if (reverseOrder) "倒序" else "正序", color = Muted, fontSize = 12.sp)
                 }
-            }
-            val downloadLabel = when {
-                activeDownloadCount > 0 -> "缓存中"
-                downloadedEpisodeIds.isNotEmpty() -> "已下${downloadedEpisodeIds.size}"
-                else -> "下载"
-            }
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(SoftOrange)
-                    .clickable(onClick = onDownload)
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                    .testTag("detail_download"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Icon(AppIcons.Download, null, Modifier.size(14.dp), tint = AccentInk)
-                Text(downloadLabel, color = AccentInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
         }
     }
