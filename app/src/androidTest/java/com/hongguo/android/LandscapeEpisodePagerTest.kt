@@ -2,8 +2,14 @@ package com.hongguo.android
 
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import java.nio.ByteBuffer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -118,5 +124,115 @@ class LandscapeEpisodePagerTest {
         is PlayerView -> listOf(view).filter { it.player != null }
         is ViewGroup -> (0 until view.childCount).flatMap { playerViews(view.getChildAt(it)) }
         else -> emptyList()
+    }
+}
+
+private data class LandscapeEncodedSample(val bytes: ByteArray, val timeUs: Long, val flags: Int)
+private data class LandscapeEncodedTrack(val format: MediaFormat, val samples: List<LandscapeEncodedSample>)
+
+private fun writeDownloadFixtureMp4(file: File, rotation: Int = 0, videoFrames: Int = 12) {
+    val width = 128
+    val height = 96
+    val video = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+        setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+        setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
+        setInteger(MediaFormat.KEY_FRAME_RATE, 10)
+        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+        setInteger(MediaFormat.KEY_BIT_RATE, 96_000)
+    }
+    val videoTrack = encodeLandscapeFixture(video, frames = videoFrames, inputSize = width * height * 3 / 2, intervalUs = 100_000) { codec, index ->
+        val image = requireNotNull(codec.getInputImage(index))
+        image.planes.forEachIndexed { planeIndex, plane ->
+            val planeWidth = if (planeIndex == 0) width else width / 2
+            val planeHeight = if (planeIndex == 0) height else height / 2
+            for (row in 0 until planeHeight) for (column in 0 until planeWidth) {
+                val shade = if (planeIndex == 0) 48 + row else 128
+                plane.buffer.put(row * plane.rowStride + column * plane.pixelStride, shade.toByte())
+            }
+        }
+    }
+    val audio = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, 32_000, 1).apply {
+        setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+        setInteger(MediaFormat.KEY_BIT_RATE, 32_000)
+    }
+    val silence = ByteArray(1_024 * 2)
+    val audioTrack = encodeLandscapeFixture(audio, frames = videoFrames * 3, inputSize = silence.size, intervalUs = 32_000) { codec, index ->
+        requireNotNull(codec.getInputBuffer(index)).put(silence)
+    }
+
+    val muxer = MediaMuxer(file.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+    try {
+        if (rotation != 0) muxer.setOrientationHint(rotation)
+        val tracks = listOf(videoTrack, audioTrack)
+        val outputIndices = tracks.map { muxer.addTrack(it.format) }
+        muxer.start()
+        val info = MediaCodec.BufferInfo()
+        val samples = tracks.flatMapIndexed { index, track -> track.samples.map { outputIndices[index] to it } }
+        for ((index, sample) in samples.sortedBy { it.second.timeUs }) {
+            info.set(0, sample.bytes.size, sample.timeUs, sample.flags)
+            muxer.writeSampleData(index, ByteBuffer.wrap(sample.bytes), info)
+        }
+        muxer.stop()
+    } finally {
+        muxer.release()
+    }
+}
+
+private fun encodeLandscapeFixture(
+    format: MediaFormat,
+    frames: Int,
+    inputSize: Int,
+    intervalUs: Long,
+    writeInput: (MediaCodec, Int) -> Unit,
+): LandscapeEncodedTrack {
+    val codec = MediaCodec.createEncoderByType(requireNotNull(format.getString(MediaFormat.KEY_MIME)))
+    try {
+        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        codec.start()
+        val info = MediaCodec.BufferInfo()
+        val deadline = SystemClock.elapsedRealtime() + 10_000L
+        var outputFormat: MediaFormat? = null
+        val samples = mutableListOf<LandscapeEncodedSample>()
+        var input = 0
+        var ended = false
+        while (!ended) {
+            check(SystemClock.elapsedRealtime() < deadline) { "Fixture encoder timed out" }
+            if (input <= frames) {
+                val index = codec.dequeueInputBuffer(10_000L)
+                if (index >= 0) {
+                    val last = input == frames
+                    if (!last) writeInput(codec, index)
+                    codec.queueInputBuffer(
+                        index,
+                        0,
+                        if (last) 0 else inputSize,
+                        input * intervalUs,
+                        if (last) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0,
+                    )
+                    input++
+                }
+            }
+            when (val index = codec.dequeueOutputBuffer(info, 10_000L)) {
+                MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> outputFormat = codec.outputFormat
+                else -> if (index >= 0) {
+                    val bytes = ByteArray(info.size)
+                    if (bytes.isNotEmpty() && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                        val buffer = requireNotNull(codec.getOutputBuffer(index))
+                        buffer.position(info.offset)
+                        buffer.get(bytes)
+                        samples += LandscapeEncodedSample(
+                            bytes,
+                            info.presentationTimeUs,
+                            info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME,
+                        )
+                    }
+                    ended = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    codec.releaseOutputBuffer(index, false)
+                }
+            }
+        }
+        return LandscapeEncodedTrack(requireNotNull(outputFormat), samples)
+    } finally {
+        codec.release()
     }
 }
