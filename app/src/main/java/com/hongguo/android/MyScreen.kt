@@ -129,19 +129,10 @@ internal fun MyScreen(
             OfflineCacheShortcutCard(downloadState, onClick = model::openDownloads)
         }
     }
-    val downloadPill = when {
-        downloadState.activeCount + downloadState.queuedCount > 0 ->
-            "缓存中 ${downloadState.activeCount + downloadState.queuedCount}"
-        downloadState.pausedCount > 0 -> "已暂停 ${downloadState.pausedCount}"
-        downloadState.completedEpisodeCount > 0 -> "已缓存 ${downloadState.completedEpisodeCount} 集"
-        else -> null
-    }
     val menu: @Composable (Modifier) -> Unit = { menuModifier ->
         MyMainMenuCard(
             themeLabel = state.themeStyle.label,
             updateState = updateState,
-            downloadPill = downloadPill,
-            onDownloads = model::openDownloads,
             onSettings = openSettings,
             onAbout = openAbout,
             onQuickUpdate = updateModel::checkForUpdates,
@@ -386,21 +377,48 @@ private fun OfflineCacheShortcutCard(state: DownloadUiState, onClick: () -> Unit
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(AppIcons.Download, null, tint = AccentInk, modifier = Modifier.size(24.dp))
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(SoftOrange),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(AppIcons.Download, null, tint = AccentInk, modifier = Modifier.size(19.dp))
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("离线缓存", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text("离线缓存", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 if (state.completedEpisodeCount == 0) "暂无缓存，缓存后无网络也能看"
                 else "${state.completedSeriesCount} 部 · ${state.completedEpisodeCount} 集 · ${CacheStorage.formatBytes(state.totalOfflineBytes)}",
-                color = Muted, fontSize = 12.sp,
+                color = Muted,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        if (busy > 0) {
-            Surface(shape = CircleShape, color = SoftOrange) {
-                Text(
-                    "缓存中 $busy · ${(state.overallProgress * 100).toInt()}%", color = AccentInk, fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                )
+        when {
+            busy > 0 -> {
+                Surface(shape = CircleShape, color = SoftOrange) {
+                    Text(
+                        "缓存中 $busy · ${(state.overallProgress * 100).toInt()}%",
+                        color = AccentInk,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            state.pausedCount > 0 -> {
+                Surface(shape = CircleShape, color = Cream) {
+                    Text(
+                        "已暂停 ${state.pausedCount}",
+                        color = Muted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
             }
         }
         Icon(AppIcons.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
@@ -509,8 +527,6 @@ private fun BentoStatTile(
 private fun MyMainMenuCard(
     themeLabel: String,
     updateState: UpdateUiState,
-    downloadPill: String?,
-    onDownloads: () -> Unit,
     onSettings: () -> Unit,
     onAbout: () -> Unit,
     onQuickUpdate: () -> Unit,
@@ -526,20 +542,6 @@ private fun MyMainMenuCard(
             .border(1.dp, Line, shape),
     ) {
         Column {
-            SettingsHubRow(
-                title = "下载管理",
-                subtitle = "管理离线缓存、进度与已保存视频",
-                pill = downloadPill,
-                icon = AppIcons.Download,
-                iconBg = SoftOrange,
-                iconTint = AccentInk,
-                tag = "my_downloads",
-                onClick = onDownloads,
-            )
-            HorizontalDivider(
-                color = Line.copy(alpha = 0.55f),
-                modifier = Modifier.padding(start = 64.dp, end = 16.dp),
-            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -560,7 +562,7 @@ private fun MyMainMenuCard(
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text("软件设置", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("外观 · 播放 · 账号 · 存储", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("外观 · 播放 · 账号 · 下载 · 存储", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Text(themeLabel, color = Muted, fontSize = 12.sp, maxLines = 1)
                 Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
@@ -695,14 +697,13 @@ internal fun PageHeader(title: String, backLabel: String, backTag: String, onBac
 internal fun SystemSettingsScreen(
     state: HongguoUiState,
     accountState: AccountState = AccountState(),
+    downloadState: DownloadUiState = DownloadUiState(),
     onAppearance: () -> Unit,
     onPlayback: () -> Unit,
     onAccount: () -> Unit,
+    onDownloadSettings: () -> Unit,
     onStorage: () -> Unit,
-    onDownloads: () -> Unit,
     onBack: () -> Unit,
-    downloadState: DownloadUiState = DownloadUiState(),
-    onDownloadSettings: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var cacheBytes by remember { mutableStateOf<Long?>(null) }
@@ -792,20 +793,6 @@ internal fun SystemSettingsScreen(
                     iconTint = StatusOk,
                     tag = "settings_storage",
                     onClick = onStorage,
-                )
-                HorizontalDivider(
-                    color = Line.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(start = 68.dp, end = 16.dp),
-                )
-                SettingsHubRow(
-                    title = "下载设置",
-                    subtitle = "仅 Wi-Fi、并发数、默认画质与保存目录",
-                    pill = null,
-                    icon = AppIcons.Download,
-                    iconBg = SoftOrange,
-                    iconTint = AccentInk,
-                    tag = "settings_downloads",
-                    onClick = onDownloads,
                 )
             }
         }
