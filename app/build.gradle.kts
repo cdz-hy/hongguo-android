@@ -17,7 +17,6 @@ android {
         versionCode = appVersionCodeValue
         versionName = appVersionNameValue
         buildConfigField("String", "UPDATE_REPOSITORY", "\"cdz-hy/hongguo-android\"")
-        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://github.com/cdz-hy/hongguo-android/releases/latest/download/update.json\"")
         testInstrumentationRunner = "com.hongguo.android.HongguoTestRunner"
     }
     buildTypes {

@@ -83,7 +83,7 @@ internal class UpdateApkDownloader(
                 connection.connectTimeout = 8_000
                 connection.readTimeout = 15_000
                 connection.requestMethod = "GET"
-                connection.setRequestProperty("User-Agent", "Hongguo-Android-Updater")
+                connection.setRequestProperty("User-Agent", UpdateSources.USER_AGENT)
                 connection.setRequestProperty("Accept", "application/octet-stream")
                 connection.setRequestProperty("Accept-Encoding", "identity")
                 if (offset > 0) connection.setRequestProperty("Range", "bytes=$offset-")

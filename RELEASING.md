@@ -6,10 +6,10 @@
 - 当前源码版本为 `0.10.0`，`versionCode=58`，应用显示名称为「红果轻享版」。
 - 应用 ID：`com.hongguo.android`；当前最低系统为 API 26（Android 8.0+）。
 - Gradle 构建会按版本输出规范文件名：`hongguo-lite-v<版本>-debug.apk`、`hongguo-lite-v<版本>-release.apk`（未配置签名时带 `-unsigned` 后缀）。
-- 在线更新直接访问本仓库 GitHub Releases，不再使用第三方代理或加速通道：
-  - 正式版清单：`https://github.com/cdz-hy/hongguo-android/releases/latest/download/update.json`
-  - 预发行清单：用户在「我的 → 关于软件」开启「参与 Beta 版本更新」后，额外读取 `https://api.github.com/repos/cdz-hy/hongguo-android/releases?per_page=10` 中最新的附带 `update.json` 预发行版本，并选取 `versionCode` 更高的兼容版本。
-- 自动检查开关开启时，冷启动后在后台检查一次，仅在发现兼容新版时提示；「我的 → 关于软件」提供手动检查入口，下载与系统安装均由用户确认触发。
+- **单文件极简在线更新机制**：
+  - 客户端通过单次匿名 HTTPS 请求直接读取 `https://api.github.com/repos/cdz-hy/hongguo-android/releases?per_page=10`，**不再需要额外维护和上传 `update.json`、源码压缩包或 `SHA256SUMS.txt`**。
+  - 客户端自动解析 GitHub Release 的 `tag_name`（语义化版本）、正文 `body`（更新说明）、APK 资产大小 `size` 与 GitHub 原生生成的不可变 `digest`（`sha256:...`），同时覆盖正式版与可选 Beta 通道（开启「参与 Beta 版本更新」时自动纳入 `prerelease`）。
+  - 请求携带 `If-None-Match`（ETag），未发布新版本时服务端返回 `304 Not Modified`（不消耗 GitHub 匿名 API 限额）；自动冷启动检查默认带有 **6 小时节流冷却**，手动点击「检查更新」则随时即时检查。
 
 ## 签名与覆盖安装
 
@@ -36,41 +36,25 @@ APK 输出位置：
 - Debug：`app/build/outputs/apk/debug/hongguo-lite-v0.10.0-debug.apk`
 - Release：`app/build/outputs/apk/release/hongguo-lite-v0.10.0-release.apk`（若未签名则为 `-release-unsigned.apk`）
 
-## 生成 update.json 与规范发布产物
-
-清单 `schemaVersion` 固定为 `1`：
-
-| 字段 | 要求 |
-| --- | --- |
-| `schemaVersion` | 整数 `1` |
-| `applicationId` | `com.hongguo.android` |
-| `versionCode` | 正整数，且高于客户端已安装版本才会提示更新 |
-| `versionName` | 与最终 APK 完全一致 |
-| `apkUrl` | 本仓库 `releases/download/<tag>/<APK文件名>` 下的 HTTPS 地址，不带 query、fragment 或用户信息 |
-| `sha256` | 最终 APK 文件的 64 位小写十六进制 SHA-256 |
-| `sizeBytes` | 最终 APK 的真实字节数，最大 150 MiB |
-| `minSdk` | 与 APK 的最低 Android API 一致（当前为 26） |
-| `notes` | 本版更新说明 |
-| `publishedAt` | UTC ISO 8601 发布时间 |
+## 校验并输出规范发布 APK
 
 先提交全部源码和文档并确保 Git 工作区干净，再从仓库根目录执行：
 
 ```powershell
-pwsh -File scripts/prepare-release.ps1 -Apk app/build/outputs/apk/release/hongguo-lite-v0.10.0-release.apk
+powershell -ExecutionPolicy Bypass -File scripts/prepare-release.ps1 -Apk app/build/outputs/apk/release/hongguo-lite-v0.10.0-release.apk
 ```
 
 （省略 `-Apk` 时，脚本会依次自动查找已构建的签名 Release APK、`app/release/*.apk` 或 Debug APK。）
 
-脚本会把以下规范化产物输出到项目根目录的 `dist/`：
+脚本会自动完成以下校验并仅向 `dist/` 输出 **1 个文件** `hongguo-lite-v<版本>.apk`：
 
-- `hongguo-lite-v<版本>.apk`：最终发布的安装包。
-- `hongguo-lite-v<版本>-source.zip`：由当前 Git `HEAD` 生成的对应完整源码包（遵循 GPL-3.0-only）。
-- `update.json`：自动提取版本、体积、SHA-256 与 GitHub Releases 下载地址的更新清单。
-- `SHA256SUMS-v<版本>.txt`：安装包、源码压缩包与清单的 SHA-256 校验汇总。
+- 校验 `applicationId`（`com.hongguo.android`）、语义化 `versionName`、`versionCode` 与 `minSdk`。
+- 使用 `apksigner` 验证 APK 签名并与 `release-signing.sha256` 比对证书指纹，防止误发错签包导致无法覆盖安装。
+- 校验 Git 工作区干净，确保发布包与对应 Tag 源码完全一致（遵循 GPL-3.0-only）。
 
-## 上传到 GitHub Releases
+## 上传到 GitHub Releases（仅需上传 1 个 APK）
 
-1. 确认代码已提交并打上 `v<版本>` 标签（如 `v0.10.0`），保障与对应版本源码一致（GPL-3.0-only 要求）。
-2. 在 GitHub Releases 创建对应 tag 的 Release，上传 `hongguo-lite-v<版本>.apk`、`hongguo-lite-v<版本>-source.zip`、`update.json` 与 `SHA256SUMS-v<版本>.txt`。
-3. 正式版发布为 Latest；测试版勾选 **Set as a pre-release** 并同样附上 `update.json` 与 APK。
-4. 安装校验：客户端仅允许 `https://github.com/.../releases/...` 与 GitHub 官方签名资源主机（`release-assets.githubusercontent.com`、`objects.githubusercontent.com`），确保更新来源单一透明。
+1. 确认代码已提交并推送对应 `v<版本>` 标签（如 `v0.10.1` 或 `v0.10.1-beta.1`），GitHub 会自动为该 Tag 附带完整源码归档。
+2. 在 GitHub Releases 创建对应 Tag 的 Release，在正文中填写本次更新说明（应用内更新弹窗会直接解析显示），**仅上传 `dist/hongguo-lite-v<版本>.apk` 这 1 个文件**。
+   - 正式版发布为 Latest；测试版勾选 **Set as a pre-release**（版本号以 `-beta.N` / `-rc.N` 结尾）。
+   - GitHub 会自动为上传的 APK 计算并展示不可变 `SHA-256` 摘要，客户端下载后会自动校验精确文件大小、ZIP 文件头、`SHA-256`、包名、`versionCode` 防降级、`versionName`、`minSdk` 与安装签名证书，校验通过后才交由 Android 系统确认安装。

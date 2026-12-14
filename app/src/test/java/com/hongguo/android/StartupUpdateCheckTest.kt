@@ -25,12 +25,14 @@ import org.junit.Before
 import org.junit.Test
 import java.io.IOException
 
-/** Exercise the real update model with offline manifests and isolated preferences. */
+/** Exercises UpdateViewModel with ETag caching, startup throttling, and Beta channel selection. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class StartupUpdateCheckTest {
     private val main = StandardTestDispatcher()
     private val stores = mutableListOf<ViewModelStore>()
-    private val installedVersion = 11L
+    private val installedName = "0.10.0"
+    private val installedCode = 58L
+    private val repo = "cdz-hy/hongguo-android"
 
     @Before fun useTestMain() { Dispatchers.setMain(main) }
     @After fun clearModels() {
@@ -42,27 +44,52 @@ class StartupUpdateCheckTest {
         override fun getApplicationContext(): Context = this
     }
 
-    private fun update(version: Long = 12L, sdk: Int = 26) = AppUpdate(
-        version, "fixture-$version", "https://github.com/cdz-hy/hongguo-android/releases/download/vfixture/app.apk",
-        "a".repeat(64), 4096, sdk, "合成更新说明",
+    private fun release(
+        version: String = "0.10.1",
+        beta: Boolean = false,
+        sdk: Int? = null,
+        code: Long? = null,
+    ) = AppUpdate(
+        versionName = version,
+        apkUrl = "https://github.com/$repo/releases/download/v$version/hongguo-lite-v$version.apk",
+        sha256 = "a".repeat(64),
+        sizeBytes = 4096,
+        notes = "合成更新说明",
+        isBeta = beta,
+        tagName = "v$version",
+        versionCode = code,
+        minSdk = sdk,
     )
+
+    private fun outcome(
+        stable: AppUpdate? = release(),
+        beta: AppUpdate? = null,
+        etag: String? = "W/\"etag-1\"",
+    ): ReleaseCheckOutcome {
+        val latest = listOfNotNull(stable, beta).maxByOrNull { ReleaseVersion.parse(it.versionName)!! }
+        return ReleaseCheckOutcome(ReleaseCatalog(stable = stable, latestIncludingBeta = latest), etag = etag)
+    }
 
     private fun provider(
         preferences: SharedPreferences,
-        checkBeta: suspend () -> AppUpdate? = { null },
-        check: suspend () -> AppUpdate,
+        autoCheckCooldownMs: Long = UpdateViewModel.AUTO_CHECK_COOLDOWN_MS,
+        nowMillis: () -> Long = { 1_000_000_000L },
+        check: suspend (String?, ReleaseCatalog?) -> ReleaseCheckOutcome,
     ): ViewModelProvider {
         val store = ViewModelStore().also(stores::add)
         val factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
                 UpdateViewModel(
-                    TestApplication(),
-                    preferences,
-                    check,
-                    installedVersion,
-                    36,
-                    checkBetaManifest = checkBeta,
+                    application = TestApplication(),
+                    preferences = preferences,
+                    checkReleases = check,
+                    installedVersionName = installedName,
+                    installedVersionCode = installedCode,
+                    deviceSdk = 36,
+                    repository = repo,
+                    autoCheckCooldownMs = autoCheckCooldownMs,
+                    nowMillis = nowMillis,
                 ) as T
         }
         return ViewModelProvider(store, factory)
@@ -70,30 +97,69 @@ class StartupUpdateCheckTest {
 
     private fun model(
         preferences: SharedPreferences = MemoryPreferences(),
-        checkBeta: suspend () -> AppUpdate? = { null },
-        check: suspend () -> AppUpdate,
-    ): UpdateViewModel = provider(preferences, checkBeta, check)[UpdateViewModel::class.java]
+        autoCheckCooldownMs: Long = UpdateViewModel.AUTO_CHECK_COOLDOWN_MS,
+        nowMillis: () -> Long = { 1_000_000_000L },
+        check: suspend (String?, ReleaseCatalog?) -> ReleaseCheckOutcome,
+    ): UpdateViewModel = provider(preferences, autoCheckCooldownMs, nowMillis, check)[UpdateViewModel::class.java]
 
-    @Test fun everyColdStartCanFindAReleasePublishedAfterAnEarlierCheckOnTheSameDay() = runTest {
+    @Test fun coldStartCooldownThrottlesRepeatedAutoChecksWhileManualAlwaysChecksWithEtag() = runTest {
         val preferences = MemoryPreferences()
-        preferences.edit().putLong("last_attempt", System.currentTimeMillis()).apply()
+        var now = 10_000_000_000L
         var calls = 0
-        val first = model(preferences) { calls++; update(installedVersion) }
+        val receivedEtags = mutableListOf<String?>()
+        val first = model(preferences, nowMillis = { now }) { etag, _ ->
+            calls++
+            receivedEtags += etag
+            outcome(stable = release(installedName), etag = "W/\"v1\"")
+        }
         runCurrent()
         assertEquals(1, calls)
-        assertTrue(first.state.value.automaticChecksEnabled)
+        assertEquals(listOf<String?>(null), receivedEtags)
         assertFalse(first.state.value.visible)
 
-        val nextColdStart = model(preferences) { calls++; update() }
+        // Second cold start 1 hour later is throttled by the 6-hour cooldown.
+        now += 60 * 60 * 1000L
+        val throttled = model(preferences, nowMillis = { now }) { _, _ ->
+            calls++
+            outcome(stable = release("0.10.1"), etag = "W/\"v2\"")
+        }
+        runCurrent()
+        assertEquals(1, calls)
+        assertFalse(throttled.state.value.checking)
+
+        // Manual check bypasses cooldown and passes the persisted ETag & cached catalog.
+        var cachedPassed: ReleaseCatalog? = null
+        val manualModel = model(preferences, nowMillis = { now }) { etag, cached ->
+            calls++
+            receivedEtags += etag
+            cachedPassed = cached
+            outcome(stable = release("0.10.1"), etag = "W/\"v2\"")
+        }
+        manualModel.checkForUpdates()
         runCurrent()
         assertEquals(2, calls)
-        assertTrue(nextColdStart.state.value.visible)
-        assertEquals(12L, nextColdStart.state.value.update!!.versionCode)
+        assertEquals("W/\"v1\"", receivedEtags.last())
+        assertEquals(installedName, cachedPassed?.stable?.versionName)
+        assertTrue(manualModel.state.value.visible)
+        assertEquals("0.10.1", manualModel.state.value.update?.versionName)
+
+        // Cold start after cooldown expires automatically checks again with the new ETag.
+        now += UpdateViewModel.AUTO_CHECK_COOLDOWN_MS + 1L
+        val afterCooldown = model(preferences, nowMillis = { now }) { etag, _ ->
+            calls++
+            receivedEtags += etag
+            outcome(stable = release("0.10.2"), etag = "W/\"v3\"")
+        }
+        runCurrent()
+        assertEquals(3, calls)
+        assertEquals("W/\"v2\"", receivedEtags.last())
+        assertTrue(afterCooldown.state.value.visible)
+        assertEquals("0.10.2", afterCooldown.state.value.update?.versionName)
     }
 
     @Test fun aRetainedModelAndForegroundCallbacksDoNotRepeatTheStartupRequest() = runTest {
         var calls = 0
-        val provider = provider(MemoryPreferences()) { calls++; update(installedVersion) }
+        val provider = provider(MemoryPreferences()) { _, _ -> calls++; outcome(stable = release(installedName)) }
         val retained = provider[UpdateViewModel::class.java]
         runCurrent()
         repeat(3) {
@@ -109,8 +175,8 @@ class StartupUpdateCheckTest {
         val preferences = MemoryPreferences()
         preferences.edit().putBoolean("automatic_checks", false).apply()
         var calls = 0
-        val first = model(preferences) { calls++; update() }
-        val second = model(preferences) { calls++; update() }
+        val first = model(preferences) { _, _ -> calls++; outcome() }
+        val second = model(preferences) { _, _ -> calls++; outcome() }
         runCurrent()
         assertEquals(0, calls)
         assertFalse(first.state.value.automaticChecksEnabled)
@@ -123,26 +189,11 @@ class StartupUpdateCheckTest {
         assertNotNull(first.state.value.update)
     }
 
-    @Test fun enablingThePreferenceAppliesToTheNextColdStartWithoutCreatingAnExtraCurrentRequest() = runTest {
-        val preferences = MemoryPreferences()
-        preferences.edit().putBoolean("automatic_checks", false).apply()
-        var calls = 0
-        val first = model(preferences) { calls++; update(installedVersion) }
-        first.setAutomaticChecksEnabled(true)
-        runCurrent()
-        assertEquals(0, calls)
-        assertTrue(first.state.value.automaticChecksEnabled)
-
-        model(preferences) { calls++; update() }
-        runCurrent()
-        assertEquals(1, calls)
-    }
-
     @Test fun manualTapsPromoteTheInFlightStartupCheckWithoutCancellationOrDuplicateRequests() = runTest {
-        val response = CompletableDeferred<AppUpdate>()
+        val response = CompletableDeferred<ReleaseCheckOutcome>()
         var calls = 0
         var cancellations = 0
-        val model = model {
+        val model = model { _, _ ->
             calls++
             try { response.await() }
             catch (cancelled: CancellationException) { cancellations++; throw cancelled }
@@ -156,163 +207,129 @@ class StartupUpdateCheckTest {
         assertEquals(0, cancellations)
         assertTrue(model.state.value.visible)
 
-        response.complete(update(installedVersion))
+        response.complete(outcome(stable = release(installedName)))
         runCurrent()
         assertFalse(model.state.value.checking)
         assertTrue(model.state.value.visible)
         assertNull(model.state.value.update)
     }
 
-    @Test fun backgroundFailuresAndUnsupportedReleasesStayQuietButManualFailuresRemainVisible() = runTest {
+    @Test fun rateLimitAndNetworkErrorsStayQuietInBackgroundAndShowClearlyOnManualCheck() = runTest {
         var calls = 0
-        val failure = model { calls++; throw IOException("UPDATE_CHECK_NETWORK_FAILED") }
+        val model = model { _, _ -> calls++; throw IOException("UPDATE_CHECK_RATE_LIMITED") }
         runCurrent()
         assertEquals(1, calls)
-        assertFalse(failure.state.value.visible)
-        assertFalse(failure.state.value.checking)
-        assertNotNull(failure.state.value.error)
+        assertFalse(model.state.value.visible)
+        assertTrue(model.state.value.error.orEmpty().contains("上限"))
 
-        failure.checkForUpdates()
+        model.checkForUpdates()
         runCurrent()
         assertEquals(2, calls)
-        assertTrue(failure.state.value.visible)
-        assertNotNull(failure.state.value.error)
-
-        val unsupported = model { update(sdk = 99) }
-        runCurrent()
-        assertFalse(unsupported.state.value.visible)
-        assertNull(unsupported.state.value.update)
+        assertTrue(model.state.value.visible)
+        assertTrue(model.state.value.error.orEmpty().contains("上限"))
     }
 
-    @Test fun disablingAutomaticChecksCancelsOnlyASilentRequestAndManualCheckingStillWorks() = runTest {
-        val firstResponse = CompletableDeferred<AppUpdate>()
-        var calls = 0
+    @Test fun disablingAutomaticChecksCancelsOnlyASilentRequestAndNotAManuallyPromotedOne() = runTest {
+        val silentGate = CompletableDeferred<ReleaseCheckOutcome>()
         var cancellations = 0
-        val model = model {
-            calls++
-            if (calls == 1) {
-                try { firstResponse.await() }
-                catch (cancelled: CancellationException) { cancellations++; throw cancelled }
-            } else update()
+        val silent = model { _, _ ->
+            try { silentGate.await() }
+            catch (cancelled: CancellationException) { cancellations++; throw cancelled }
         }
         runCurrent()
-        model.setAutomaticChecksEnabled(false)
+        silent.setAutomaticChecksEnabled(false)
         runCurrent()
         assertEquals(1, cancellations)
-        assertFalse(model.state.value.visible)
-        assertFalse(model.state.value.checking)
-        firstResponse.complete(update())
-        runCurrent()
-        assertNull(model.state.value.update)
+        assertFalse(silent.state.value.checking)
 
-        model.checkForUpdates()
+        val promotedGate = CompletableDeferred<ReleaseCheckOutcome>()
+        val promoted = model { _, _ -> promotedGate.await() }
         runCurrent()
-        assertEquals(2, calls)
-        assertTrue(model.state.value.visible)
-        assertEquals(12L, model.state.value.update!!.versionCode)
+        promoted.checkForUpdates()
+        promoted.setAutomaticChecksEnabled(false)
+        promotedGate.complete(outcome())
+        runCurrent()
+        assertTrue(promoted.state.value.visible)
+        assertEquals("0.10.1", promoted.state.value.update?.versionName)
     }
 
-    @Test fun disablingTheAutomaticPreferenceDoesNotCancelARequestAlreadyPromotedByTheUser() = runTest {
-        val response = CompletableDeferred<AppUpdate>()
-        var calls = 0
-        val model = model { calls++; response.await() }
-        runCurrent()
-        model.checkForUpdates()
-        model.setAutomaticChecksEnabled(false)
-        response.complete(update())
-        runCurrent()
-        assertEquals(1, calls)
-        assertFalse(model.state.value.automaticChecksEnabled)
-        assertTrue(model.state.value.visible)
-        assertEquals(12L, model.state.value.update!!.versionCode)
-    }
-
-    @Test fun betaRequiresOptInForStartupAndManualChecksAndTheChoicePersists() = runTest {
+    @Test fun betaChannelRequiresOptInAndFallsBackToStableWhenIncompatibleOrOlder() = runTest {
         val preferences = MemoryPreferences()
-        var betaCalls = 0
-        val betaCheck: suspend () -> AppUpdate = {
-            betaCalls++
-            update(14)
-        }
-        val first = model(preferences, betaCheck) { update() }
-        runCurrent()
-        first.checkForUpdates()
+        val stable = release("0.10.1", beta = false)
+        val beta = release("0.10.2-beta.1", beta = true)
+
+        val first = model(preferences, autoCheckCooldownMs = 0L) { _, _ -> outcome(stable = stable, beta = beta) }
         runCurrent()
         assertFalse(first.state.value.betaUpdatesEnabled)
-        assertEquals(0, betaCalls)
-        assertEquals(12L, first.state.value.update?.versionCode)
+        assertFalse(first.state.value.updateIsBeta)
+        assertEquals("0.10.1", first.state.value.update?.versionName)
 
         first.setBetaUpdatesEnabled(true)
         first.checkForUpdates()
         runCurrent()
-        assertEquals(1, betaCalls)
         assertTrue(first.state.value.updateIsBeta)
-        assertEquals(14L, first.state.value.update?.versionCode)
+        assertEquals("0.10.2-beta.1", first.state.value.update?.versionName)
 
-        val restarted = model(preferences, betaCheck) { update() }
-        runCurrent()
-        assertTrue(restarted.state.value.betaUpdatesEnabled)
-        assertEquals(2, betaCalls)
-        assertEquals(14L, restarted.state.value.update?.versionCode)
-        restarted.setBetaUpdatesEnabled(false)
-        assertFalse(restarted.state.value.visible)
-        assertNull(restarted.state.value.update)
-        restarted.checkForUpdates()
-        runCurrent()
-        assertEquals(2, betaCalls)
-        assertEquals(12L, restarted.state.value.update?.versionCode)
-    }
+        first.setBetaUpdatesEnabled(false)
+        assertFalse(first.state.value.visible)
+        assertNull(first.state.value.update)
 
-    @Test fun optInStillOffersStableWhenBetaIsOlderTiedIncompatibleOrUnavailable() = runTest {
-        val preferences = MemoryPreferences().apply { edit().putBoolean("beta_updates", true).apply() }
-        val candidates = listOf(update(12), update(13), update(14, sdk = 99), null)
-        for (candidate in candidates) {
-            val model = model(preferences, checkBeta = { candidate }) { update(13) }
-            runCurrent()
-            assertEquals(13L, model.state.value.update?.versionCode)
-            assertFalse(model.state.value.updateIsBeta)
+        // Incompatible Beta falls back to compatible Stable when opted in.
+        val betaPrefs = MemoryPreferences().apply { edit().putBoolean("beta_updates", true).apply() }
+        val fallback = model(betaPrefs, autoCheckCooldownMs = 0L) { _, _ ->
+            outcome(stable = stable, beta = release("0.10.2-beta.1", beta = true, sdk = 99))
         }
-
-        val failure = model(preferences, checkBeta = { throw IOException("Beta unavailable") }) { update(13) }
         runCurrent()
-        assertEquals(13L, failure.state.value.update?.versionCode)
-        assertNull(failure.state.value.error)
+        assertEquals("0.10.1", fallback.state.value.update?.versionName)
+        assertFalse(fallback.state.value.updateIsBeta)
+
+        // Older Beta is outranked by newer Stable even when Beta is enabled.
+        val olderBeta = model(betaPrefs, autoCheckCooldownMs = 0L) { _, _ ->
+            outcome(stable = release("0.10.2", beta = false), beta = release("0.10.2-beta.1", beta = true))
+        }
+        runCurrent()
+        assertEquals("0.10.2", olderBeta.state.value.update?.versionName)
+        assertFalse(olderBeta.state.value.updateIsBeta)
     }
 
     @Test fun optingOutDuringAManualCheckDiscardsALateBetaResult() = runTest {
         val preferences = MemoryPreferences().apply {
             edit().putBoolean("automatic_checks", false).putBoolean("beta_updates", true).apply()
         }
-        val delayedBeta = CompletableDeferred<AppUpdate>()
-        var betaCalls = 0
-        val model = model(preferences, checkBeta = {
-            betaCalls++
-            withContext(NonCancellable) { delayedBeta.await() }
-        }) { update(13) }
+        val firstGate = CompletableDeferred<ReleaseCheckOutcome>()
+        var calls = 0
+        val model = model(preferences, autoCheckCooldownMs = 0L) { _, _ ->
+            calls++
+            if (calls == 1) withContext(NonCancellable) { firstGate.await() }
+            else outcome(stable = release("0.10.1", beta = false), beta = release("0.10.2-beta.1", beta = true))
+        }
         model.checkForUpdates()
         runCurrent()
-        assertEquals(1, betaCalls)
+        assertEquals(1, calls)
         assertTrue(model.state.value.checking)
 
         model.setBetaUpdatesEnabled(false)
         runCurrent()
-        delayedBeta.complete(update(14))
+        firstGate.complete(outcome(stable = release("0.10.1", beta = false), beta = release("0.10.2-beta.1", beta = true)))
         runCurrent()
         assertFalse(model.state.value.betaUpdatesEnabled)
         assertTrue(model.state.value.visible)
-        assertEquals(13L, model.state.value.update?.versionCode)
+        assertEquals("0.10.1", model.state.value.update?.versionName)
         assertFalse(model.state.value.updateIsBeta)
     }
 
     @Test fun delayedAutomaticCheckWaitsUntilElapsedAndManualCheckRunsImmediately() = runTest {
         var calls = 0
         UpdateViewModel(
-            TestApplication(),
-            MemoryPreferences(),
-            { calls++; update(installedVersion) },
-            installedVersion,
-            36,
+            application = TestApplication(),
+            preferences = MemoryPreferences(),
+            checkReleases = { _, _ -> calls++; outcome(stable = release(installedName)) },
+            installedVersionName = installedName,
+            installedVersionCode = installedCode,
+            deviceSdk = 36,
+            repository = repo,
             autoCheckDelayMs = UpdateViewModel.STARTUP_AUTO_CHECK_DELAY_MS,
+            autoCheckCooldownMs = 0L,
         )
         runCurrent()
         assertEquals(0, calls)
@@ -325,12 +342,15 @@ class StartupUpdateCheckTest {
 
         var manualCalls = 0
         val manualModel = UpdateViewModel(
-            TestApplication(),
-            MemoryPreferences(),
-            { manualCalls++; update() },
-            installedVersion,
-            36,
+            application = TestApplication(),
+            preferences = MemoryPreferences(),
+            checkReleases = { _, _ -> manualCalls++; outcome() },
+            installedVersionName = installedName,
+            installedVersionCode = installedCode,
+            deviceSdk = 36,
+            repository = repo,
             autoCheckDelayMs = UpdateViewModel.STARTUP_AUTO_CHECK_DELAY_MS,
+            autoCheckCooldownMs = 0L,
         )
         runCurrent()
         assertEquals(0, manualCalls)
@@ -359,23 +379,21 @@ class StartupUpdateCheckTest {
         override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
         override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
         override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
-            private val pending = linkedMapOf<String, Any?>()
-            private var clearFirst = false
-            private fun put(key: String?, value: Any?): SharedPreferences.Editor = apply { if (key != null) pending[key] = value }
-            override fun putString(key: String?, value: String?) = put(key, value)
-            override fun putStringSet(key: String?, values: MutableSet<String>?) = put(key, values?.toSet())
-            override fun putBoolean(key: String?, value: Boolean) = put(key, value)
-            override fun putInt(key: String?, value: Int) = put(key, value)
-            override fun putLong(key: String?, value: Long) = put(key, value)
-            override fun putFloat(key: String?, value: Float) = put(key, value)
-            override fun remove(key: String?) = put(key, null)
-            override fun clear(): SharedPreferences.Editor = apply { clearFirst = true }
-            override fun commit(): Boolean {
-                if (clearFirst) values.clear()
-                pending.forEach { (key, value) -> if (value == null) values.remove(key) else values[key] = value }
-                return true
+            private val updates = linkedMapOf<String, Any?>()
+            private var clearAll = false
+            override fun putString(key: String?, value: String?) = apply { if (key != null) updates[key] = value }
+            override fun putStringSet(key: String?, value: MutableSet<String>?) = apply { if (key != null) updates[key] = value?.toSet() }
+            override fun putInt(key: String?, value: Int) = apply { if (key != null) updates[key] = value }
+            override fun putLong(key: String?, value: Long) = apply { if (key != null) updates[key] = value }
+            override fun putFloat(key: String?, value: Float) = apply { if (key != null) updates[key] = value }
+            override fun putBoolean(key: String?, value: Boolean) = apply { if (key != null) updates[key] = value }
+            override fun remove(key: String?) = apply { if (key != null) updates[key] = null }
+            override fun clear() = apply { clearAll = true }
+            override fun commit(): Boolean { apply(); return true }
+            override fun apply() {
+                if (clearAll) values.clear()
+                updates.forEach { (k, v) -> if (v == null) values.remove(k) else values[k] = v }
             }
-            override fun apply() { commit() }
         }
     }
 }

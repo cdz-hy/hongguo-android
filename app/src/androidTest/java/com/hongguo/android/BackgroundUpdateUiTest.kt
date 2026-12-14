@@ -39,13 +39,13 @@ class BackgroundUpdateUiTest {
     @Test fun backgroundButtonDismissesSheetAndCompletionTriggersPermissionOrInstallFlow() {
         val downloadGate = CompletableDeferred<File>()
         val update = AppUpdate(
-            versionCode = 999L,
             versionName = "9.9.9",
             apkUrl = "https://github.com/cdz-hy/hongguo-android/releases/download/v9.9.9/hongguo-lite-v9.9.9.apk",
             sha256 = "c".repeat(64),
             sizeBytes = 1024 * 1024,
-            minSdk = 26,
             notes = "### 新增\n- 支持后台静默下载，下载完毕后自动安装",
+            versionCode = 999L,
+            minSdk = 26,
         )
         val app = compose.activity.applicationContext as Application
         val prefs = app.getSharedPreferences("bg_update_ui_test", Context.MODE_PRIVATE).apply { edit().clear().commit() }
@@ -57,9 +57,11 @@ class BackgroundUpdateUiTest {
                 override fun <T : ViewModel> create(modelClass: Class<T>): T = UpdateViewModel(
                     application = app,
                     preferences = prefs,
-                    checkManifest = { update },
+                    checkReleases = { _, _ -> ReleaseCheckOutcome(ReleaseCatalog(stable = update, latestIncludingBeta = update)) },
+                    installedVersionName = "0.1.0",
                     installedVersionCode = 1L,
                     deviceSdk = 36,
+                    autoCheckCooldownMs = 0L,
                     downloadApk = { _, onProgress ->
                         onProgress(512 * 1024, 1024 * 1024)
                         downloadGate.await()

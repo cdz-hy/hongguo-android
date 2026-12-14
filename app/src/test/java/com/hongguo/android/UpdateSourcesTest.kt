@@ -6,21 +6,22 @@ import java.net.URI
 
 class UpdateSourcesTest {
     private val apk = "https://github.com/cdz-hy/hongguo-android/releases/download/v0.10.0/hongguo-lite-v0.10.0.apk"
-    private val manifest = "https://github.com/cdz-hy/hongguo-android/releases/latest/download/update.json"
 
-    @Test fun canonicalReleaseUrlsAndBetaApiUrlAreBuiltSafely() {
-        assertEquals(URI(apk), UpdateSources.checkedReleaseUri(apk))
-        assertEquals(URI(manifest), UpdateSources.checkedReleaseUri(manifest))
+    @Test fun releasesApiAndCanonicalApkUrlsAreBuiltAndValidatedSafely() {
         assertEquals(
-            "https://api.github.com/repos/cdz-hy/hongguo-android/releases?per_page=10",
-            UpdateSources.betaReleaseListUrl("cdz-hy/hongguo-android"),
+            URI("https://api.github.com/repos/cdz-hy/hongguo-android/releases?per_page=10"),
+            UpdateSources.releasesApiUri("cdz-hy/hongguo-android"),
         )
+        assertEquals(
+            URI(apk),
+            UpdateSources.checkedReleaseApkUri(apk, expectedRepository = "cdz-hy/hongguo-android", expectedTag = "v0.10.0"),
+        )
+        assertEquals(URI(apk), UpdateSources.checkedReleaseUri(apk))
     }
 
     @Test fun canonicalReleaseUrlsAndSignedGithubAssetsAreAccepted() {
         for (url in listOf(
             apk,
-            manifest,
             "https://release-assets.githubusercontent.com/asset/file?sig=public-test",
             "https://objects.githubusercontent.com/asset?download=1",
         )) {
@@ -30,33 +31,47 @@ class UpdateSourcesTest {
 
     @Test fun rejectsNonReleaseProxyAndArbitraryUrls() {
         for (url in listOf(
-            "http://github.com/O/R/releases/latest/download/update.json",
+            "http://github.com/O/R/releases/download/v1/a.apk",
             "https://example.com/a",
-            "https://github.com/O/R/blob/main/update.json",
+            "https://github.com/O/R/blob/main/a.apk",
             "https://github.com/O/R/releases/download/v1/../a.apk",
             "https://github.com/O/R/releases/download/v1/a%2fb.apk",
             "$apk?secret=fixture",
             "$apk#part",
             "https://gh-proxy.com/$apk",
-            "https://ghfast.top/$manifest",
-            "https://gh.monlor.com/$manifest",
-            "https://raw.githubusercontent.com/O/R/main/update.json",
+            "https://ghfast.top/$apk",
+            "https://gh.monlor.com/$apk",
+            "https://raw.githubusercontent.com/O/R/main/a.apk",
             "http://release-assets.githubusercontent.com/a",
         )) {
             reject { UpdateSources.checkedTransportUri(url) }
         }
+        try {
+            UpdateSources.checkedReleaseApkUri("https://github.com/cdz-hy/hongguo-android/releases/download/v0.10.0/file.zip")
+            fail("Non-APK release URL must fail")
+        } catch (expected: IllegalArgumentException) {
+            assertEquals("UPDATE_APK_URL_INVALID", expected.message)
+        }
     }
 
     @Test fun redirectsOnlyTargetApprovedGithubAndAssetHosts() {
-        val initial = URI(manifest)
-        val tagged = "/cdz-hy/hongguo-android/releases/download/v0.10.0/update.json"
+        val initial = URI(apk)
+        val tagged = "/cdz-hy/hongguo-android/releases/download/v0.10.1/hongguo-lite-v0.10.1.apk"
         assertEquals("https://github.com$tagged", UpdateSources.resolveRedirect(initial, tagged).toString())
         assertEquals(
-            "https://release-assets.githubusercontent.com/asset/update.json?sig=ok",
-            UpdateSources.resolveRedirect(initial, "https://release-assets.githubusercontent.com/asset/update.json?sig=ok").toString(),
+            "https://release-assets.githubusercontent.com/asset/app.apk?sig=ok",
+            UpdateSources.resolveRedirect(initial, "https://release-assets.githubusercontent.com/asset/app.apk?sig=ok").toString(),
         )
         reject { UpdateSources.resolveRedirect(initial, "//attacker.example/file.apk") }
         reject { UpdateSources.resolveRedirect(initial, "https://gh-proxy.com/$apk") }
+    }
+
+    @Test fun sanitizesEtagHeadersAgainstControlCharactersAndOverflow() {
+        assertEquals("W/\"abc-123\"", UpdateSources.sanitizeEtag("  W/\"abc-123\"  "))
+        assertNull(UpdateSources.sanitizeEtag(null))
+        assertNull(UpdateSources.sanitizeEtag("   "))
+        assertNull(UpdateSources.sanitizeEtag("\"bad\r\nHeader: 1\""))
+        assertNull(UpdateSources.sanitizeEtag("\"" + "a".repeat(300) + "\""))
     }
 
     private fun reject(action: () -> Unit) {

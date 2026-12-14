@@ -82,11 +82,11 @@ class UpdateInstaller(context: Context) {
         checkCancelled: () -> Unit,
     ): File {
         UpdateArtifactChecks.validateMetadata(update.sizeBytes, update.sha256)
-        try { UpdateSources.checkedReleaseUri(update.apkUrl) }
+        try { UpdateSources.checkedReleaseApkUri(update.apkUrl) }
         catch (_: IllegalArgumentException) { throw UpdateInstallException("更新下载地址无效") }
         validateUpdateVersion(update)
         val directory = updatesDirectory()
-        val final = File(directory, "update-${update.versionCode}-${update.sha256.lowercase(Locale.ROOT)}.apk")
+        val final = File(directory, "update-${update.sha256.lowercase(Locale.ROOT)}.apk")
         val partial = File(directory, "${final.nameWithoutExtension}.part.apk")
         if (final.canonicalFile.parentFile != directory || partial.canonicalFile != partial ||
             Files.isSymbolicLink(partial.toPath()) || (partial.exists() && !partial.isFile)
@@ -168,10 +168,23 @@ class UpdateInstaller(context: Context) {
     private fun installedPackage(): PackageInfo = app.packageManager.getPackageInfo(app.packageName, signatureFlags())
 
     private fun validateUpdateVersion(update: AppUpdate) {
-        if (update.versionCode <= 0 || update.versionCode <= versionCode(installedPackage())) {
+        if (update.versionName.isBlank()) {
             throw UpdateInstallException("该版本已安装或已失效，请重新检查更新")
         }
-        if (update.versionName.isBlank() || update.minSdk < 1 || update.minSdk > Build.VERSION.SDK_INT) {
+        val installed = installedPackage()
+        val declaredCode = update.versionCode
+        if (declaredCode != null) {
+            if (declaredCode <= 0 || declaredCode <= versionCode(installed)) {
+                throw UpdateInstallException("该版本已安装或已失效，请重新检查更新")
+            }
+        } else {
+            val installedName = installed.versionName.orEmpty()
+            if (installedName.isNotBlank() && !update.isNewerThan(installedName)) {
+                throw UpdateInstallException("该版本已安装或已失效，请重新检查更新")
+            }
+        }
+        val declaredMinSdk = update.minSdk
+        if (declaredMinSdk != null && (declaredMinSdk < 1 || declaredMinSdk > Build.VERSION.SDK_INT)) {
             throw UpdateInstallException("此更新不支持当前 Android 版本")
         }
     }
@@ -179,17 +192,21 @@ class UpdateInstaller(context: Context) {
     @Suppress("DEPRECATION")
     private fun validateArchive(file: File, update: AppUpdate) {
         validateUpdateVersion(update)
+        val installed = installedPackage()
         val archive = app.packageManager.getPackageArchiveInfo(file.absolutePath, signatureFlags())
             ?: throw UpdateInstallException("更新包不是有效的 Android 安装包，请重新下载")
-        if (archive.packageName != app.packageName || versionCode(archive) != update.versionCode || archive.versionName != update.versionName) {
+        val archiveCode = versionCode(archive)
+        if (archive.packageName != app.packageName || archive.versionName != update.versionName ||
+            archiveCode <= versionCode(installed) || (update.versionCode != null && archiveCode != update.versionCode)
+        ) {
             throw UpdateInstallException("更新包的应用或版本与发布信息不一致，已停止安装")
         }
         val minimum = archive.applicationInfo?.minSdkVersion
             ?: throw UpdateInstallException("无法读取更新包兼容信息，请重新下载")
-        if (minimum != update.minSdk || minimum > Build.VERSION.SDK_INT) {
+        if (minimum > Build.VERSION.SDK_INT || (update.minSdk != null && minimum != update.minSdk)) {
             throw UpdateInstallException("更新包的 Android 兼容信息与发布信息不一致")
         }
-        val installedSigners = signerDigests(installedPackage())
+        val installedSigners = signerDigests(installed)
         val archiveSigners = signerDigests(archive)
         if (installedSigners.isEmpty() || archiveSigners.isEmpty() || installedSigners != archiveSigners) {
             throw UpdateInstallException("更新包签名与当前应用不一致，无法覆盖安装")
@@ -231,7 +248,7 @@ class UpdateInstaller(context: Context) {
 
 /** Pure JVM-verifiable network/file boundary shared by fresh download and cached install checks. */
 internal object UpdateArtifactChecks {
-    const val MAX_APK_BYTES = UpdateManifestCodec.MAX_APK_BYTES
+    const val MAX_APK_BYTES = GitHubReleaseCodec.MAX_APK_BYTES
 
     fun checkedUrl(raw: String): URI {
         return try { UpdateSources.checkedTransportUri(raw) }

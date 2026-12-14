@@ -20,31 +20,40 @@ import javax.net.ssl.HttpsURLConnection
 /** Real repository policy against an injected HTTPS transport, without network or APK downloads. */
 class UpdateHttpTest {
     private val repository = "sample-owner/hongguo-android"
-    private val manifestUrl = "https://github.com/$repository/releases/latest/download/update.json"
     private val releaseListUrl = "https://api.github.com/repos/$repository/releases?per_page=10"
-    private val manifest = Json.stringify(mapOf(
-        "schemaVersion" to 1, "applicationId" to "com.hongguo.android", "versionCode" to 3,
-        "versionName" to "0.3.0", "apkUrl" to "https://github.com/$repository/releases/download/v0.3.0/app.apk",
-        "sha256" to "a".repeat(64), "sizeBytes" to 100, "minSdk" to 26, "notes" to "更新说明",
-    )).toByteArray(Charsets.UTF_8)
+    private val digest = "sha256:${"a".repeat(64)}"
 
-    private fun release(
+    private fun releasePayload(vararg entries: Map<String, Any?>): ByteArray =
+        Json.stringify(entries.toList()).toByteArray(Charsets.UTF_8)
+
+    private fun releaseEntry(
         tag: String,
-        day: Int,
-        prerelease: Boolean = true,
+        prerelease: Boolean = false,
         draft: Boolean = false,
-        manifestState: String = "uploaded",
-    ) = mapOf(
-        "tag_name" to tag, "published_at" to "2026-12-0${day}T02:00:00Z",
-        "prerelease" to prerelease, "draft" to draft,
-        "assets" to listOf(mapOf("name" to "update.json", "state" to manifestState)),
+        body: String = "更新说明",
+        assetName: String = "hongguo-lite-${tag.removePrefix("v")}.apk",
+    ): Map<String, Any?> = mapOf(
+        "tag_name" to tag,
+        "published_at" to "2026-12-14T02:00:00Z",
+        "prerelease" to prerelease,
+        "draft" to draft,
+        "body" to body,
+        "assets" to listOf(
+            mapOf(
+                "name" to assetName,
+                "state" to "uploaded",
+                "size" to 12_345,
+                "browser_download_url" to "https://github.com/$repository/releases/download/$tag/$assetName",
+                "digest" to digest,
+            ),
+        ),
     )
 
     private class FakeHttps(
         url: String,
         private val status: Int,
         private val bytes: ByteArray = byteArrayOf(),
-        private val location: String? = null,
+        private val headers: Map<String, String> = emptyMap(),
         private val declaredLength: Long = bytes.size.toLong(),
         private val responseAction: (() -> Int)? = null,
     ) : HttpsURLConnection(URI(url).toURL()) {
@@ -53,7 +62,8 @@ class UpdateHttpTest {
         override fun disconnect() { closed = true }
         override fun usingProxy() = false
         override fun getResponseCode() = responseAction?.invoke() ?: status
-        override fun getHeaderField(name: String?): String? = if (name.equals("Location", ignoreCase = true)) location else null
+        override fun getHeaderField(name: String?): String? =
+            headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
         override fun getContentLengthLong() = declaredLength
         override fun getInputStream() = ByteArrayInputStream(bytes)
         override fun getCipherSuite() = "TLS_FAKE_FOR_TEST"
@@ -61,89 +71,114 @@ class UpdateHttpTest {
         override fun getServerCertificates(): Array<Certificate> = emptyArray()
     }
 
-    @Test fun followsGithubAndSignedReleaseAssetRedirectsWithoutCredentials() = runBlocking {
-        val tagged = "https://github.com/$repository/releases/download/v0.3.0/update.json"
-        val signedAsset = "https://release-assets.githubusercontent.com/release-asset/update.json?signature=synthetic-test-value"
-        val connections = listOf(
-            FakeHttps(manifestUrl, 302, location = tagged),
-            FakeHttps(tagged, 302, location = signedAsset),
-            FakeHttps(signedAsset, 200, manifest),
+    @Test fun fetchesStableAndBetaInSingleAnonymousRequestAndCapturesEtag() = runBlocking {
+        val body = releasePayload(
+            releaseEntry("v0.10.2-beta.1", prerelease = true, body = "Beta 说明"),
+            releaseEntry("v0.10.1", prerelease = false, body = "正式版说明"),
         )
-        val seen = mutableListOf<URI>()
-        val update = UpdateRepository { uri -> seen.add(uri); connections[seen.lastIndex] }.check(manifestUrl, repository)
-        assertEquals(3L, update.versionCode)
-        assertEquals(listOf("github.com", "github.com", "release-assets.githubusercontent.com"), seen.map { it.host })
-        connections.forEach {
-            assertTrue(it.closed)
-            assertNull(it.getRequestProperty("Authorization"))
-            assertNull(it.getRequestProperty("Cookie"))
-            assertFalse(it.instanceFollowRedirects)
-        }
+        val connection = FakeHttps(releaseListUrl, 200, body, headers = mapOf("ETag" to "W/\"rel-1\""))
+        val seen = mutableListOf<String>()
+        val outcome = UpdateRepository { uri ->
+            seen += uri.toString()
+            connection
+        }.checkReleases(repository)
+
+        assertEquals(listOf(releaseListUrl), seen)
+        assertFalse(outcome.fromCache)
+        assertEquals("W/\"rel-1\"", outcome.etag)
+        assertEquals("0.10.1", outcome.catalog.stable?.versionName)
+        assertEquals("0.10.2-beta.1", outcome.catalog.latestIncludingBeta?.versionName)
+        assertTrue(connection.closed)
+        assertNull(connection.getRequestProperty("Authorization"))
+        assertNull(connection.getRequestProperty("Cookie"))
+        assertNull(connection.getRequestProperty("If-None-Match"))
+        assertEquals(UpdateSources.USER_AGENT, connection.getRequestProperty("User-Agent"))
+        assertFalse(connection.instanceFollowRedirects)
     }
 
-    @Test fun rejectsDowngradeProxyAndUnknownRedirectHostsBeforeOpeningSecondConnection() = runBlocking {
-        listOf(
-            "http://github.com/file.json",
-            "https://untrusted.invalid/file.json",
-            "https://gh-proxy.com/$manifestUrl",
-        ).forEach { location ->
-            var calls = 0
-            val connection = FakeHttps(manifestUrl, 302, location = location)
-            try {
-                UpdateRepository { calls++; connection }.check(manifestUrl, repository)
-                fail("Unsafe redirect must fail")
-            } catch (error: IOException) { assertEquals("UPDATE_CHECK_URL_INVALID", error.message) }
-            assertEquals(1, calls)
-            assertTrue(connection.closed)
-        }
+    @Test fun sendsIfNoneMatchAndReusesCachedCatalogOn304NotModified() = runBlocking {
+        val cached = GitHubReleaseCodec.parse(
+            releasePayload(releaseEntry("v0.10.1")).toString(Charsets.UTF_8),
+            repository,
+        )
+        val connection = FakeHttps(releaseListUrl, 304, headers = mapOf("ETag" to "W/\"rel-1\""))
+        val outcome = UpdateRepository { connection }.checkReleases(
+            repository = repository,
+            cachedEtag = "W/\"rel-1\"",
+            cachedCatalog = cached,
+        )
+        assertTrue(outcome.fromCache)
+        assertEquals(cached, outcome.catalog)
+        assertEquals("W/\"rel-1\"", outcome.etag)
+        assertEquals("W/\"rel-1\"", connection.getRequestProperty("If-None-Match"))
+        assertTrue(connection.closed)
     }
 
-    @Test fun limitsRedirectsToFiveHops() = runBlocking {
+    @Test fun surfacesDedicatedRateLimitedErrorOn403ZeroRemainingOr429() = runBlocking {
+        val rateLimited403 = FakeHttps(releaseListUrl, 403, headers = mapOf("X-RateLimit-Remaining" to "0"))
+        try {
+            UpdateRepository { rateLimited403 }.checkReleases(repository)
+            fail("Rate-limited 403 must fail")
+        } catch (error: IOException) {
+            assertStableUpdateError(error, "UPDATE_CHECK_RATE_LIMITED")
+        }
+        assertTrue(rateLimited403.closed)
+
+        val rateLimited429 = FakeHttps(releaseListUrl, 429)
+        try {
+            UpdateRepository { rateLimited429 }.checkReleases(repository)
+            fail("HTTP 429 must fail")
+        } catch (error: IOException) {
+            assertStableUpdateError(error, "UPDATE_CHECK_RATE_LIMITED")
+        }
+        assertTrue(rateLimited429.closed)
+    }
+
+    @Test fun rejectsRedirectsOnFixedReleasesApiEndpoint() = runBlocking {
+        val connection = FakeHttps(releaseListUrl, 302, headers = mapOf("Location" to "https://github.com/"))
+        try {
+            UpdateRepository { connection }.checkReleases(repository)
+            fail("Redirect on API endpoint must fail")
+        } catch (error: IOException) {
+            assertStableUpdateError(error, "UPDATE_CHECK_REDIRECT_INVALID")
+        }
+        assertTrue(connection.closed)
+    }
+
+    @Test fun boundsActualChunkedBodyAndRejectsInvalidUtf8() = runBlocking {
+        val oversized = ByteArray(GitHubReleaseCodec.MAX_RELEASES_BYTES + 1) { ' '.code.toByte() }
+        val connBig = FakeHttps(releaseListUrl, 200, oversized, declaredLength = -1)
+        try {
+            UpdateRepository { connBig }.checkReleases(repository)
+            fail("Oversized response must fail")
+        } catch (error: IOException) {
+            assertStableUpdateError(error, "UPDATE_RELEASES_TOO_LARGE")
+        }
+        assertTrue(connBig.closed)
+
+        val badUtf8 = FakeHttps(releaseListUrl, 200, byteArrayOf(0xC3.toByte(), 0x28))
+        try {
+            UpdateRepository { badUtf8 }.checkReleases(repository)
+            fail("Invalid UTF-8 must fail")
+        } catch (error: IOException) {
+            assertStableUpdateError(error, "UPDATE_RELEASES_ENCODING_INVALID")
+        }
+        assertTrue(badUtf8.closed)
+    }
+
+    @Test fun httpTimeoutAndInvalidRepositoryFailSafely() = runBlocking {
         var calls = 0
         try {
-            UpdateRepository { uri ->
-                calls++
-                FakeHttps(uri.toString(), 302, location = "https://github.com/$repository/releases/download/v0.3.0/update.json")
-            }.check(manifestUrl, repository)
-            fail("Redirect cycle must fail")
-        } catch (error: IOException) { assertEquals("UPDATE_CHECK_REDIRECT_LIMIT", error.message) }
-        assertEquals(6, calls)
-    }
-
-    @Test fun boundsActualChunkedBodyEvenWithoutContentLength() = runBlocking {
-        val body = ByteArray(UpdateManifestCodec.MAX_MANIFEST_BYTES + 1) { ' '.code.toByte() }
-        val connection = FakeHttps(manifestUrl, 200, body, declaredLength = -1)
-        try {
-            UpdateRepository { connection }.check(manifestUrl, repository)
-            fail("Oversized unknown-length response must fail")
-        } catch (error: IOException) { assertEquals("UPDATE_MANIFEST_TOO_LARGE", error.message) }
-        assertTrue(connection.closed)
-    }
-
-    @Test fun acceptsExactBodyLimitAndRejectsInvalidUtf8() = runBlocking {
-        val padding = ByteArray(UpdateManifestCodec.MAX_MANIFEST_BYTES - manifest.size) { ' '.code.toByte() }
-        val valid = FakeHttps(manifestUrl, 200, manifest + padding, declaredLength = -1)
-        assertEquals(3L, UpdateRepository { valid }.check(manifestUrl, repository).versionCode)
-        val invalid = FakeHttps(manifestUrl, 200, byteArrayOf(0xC3.toByte(), 0x28))
-        try {
-            UpdateRepository { invalid }.check(manifestUrl, repository)
-            fail("Malformed UTF-8 must fail")
-        } catch (error: IOException) { assertEquals("UPDATE_MANIFEST_ENCODING_INVALID", error.message) }
-    }
-
-    @Test fun httpAndTimeoutFailuresSurfaceSafeStableErrors() = runBlocking {
-        val connection = FakeHttps(manifestUrl, 404)
-        try {
-            UpdateRepository { connection }.check(manifestUrl, repository)
-            fail("HTTP error must fail")
+            UpdateRepository { calls++; FakeHttps(releaseListUrl, 200) }.checkReleases("../evil/repo")
+            fail("Invalid repo must fail before HTTP")
         } catch (error: IOException) {
-            assertStableUpdateError(error, "UPDATE_CHECK_HTTP_404")
+            assertStableUpdateError(error, "UPDATE_REPOSITORY_INVALID")
         }
-        assertTrue(connection.closed)
+        assertEquals(0, calls)
 
-        val timeoutConn = FakeHttps(manifestUrl, 200, responseAction = { throw SocketTimeoutException("synthetic timeout") })
+        val timeoutConn = FakeHttps(releaseListUrl, 200, responseAction = { throw SocketTimeoutException("synthetic timeout") })
         try {
-            UpdateRepository { timeoutConn }.check(manifestUrl, repository)
+            UpdateRepository { timeoutConn }.checkReleases(repository)
             fail("Timeout must fail")
         } catch (error: IOException) {
             assertStableUpdateError(error, "UPDATE_CHECK_TIMEOUT")
@@ -151,27 +186,11 @@ class UpdateHttpTest {
         assertTrue(timeoutConn.closed)
     }
 
-    @Test fun invalidMetadataFailsWithValidationCode() = runBlocking {
-        val cases = listOf(
-            manifest.toString(Charsets.UTF_8).replace("a".repeat(64), "g".repeat(64)).toByteArray() to "UPDATE_SHA256_INVALID",
-            manifest.toString(Charsets.UTF_8).replace("com.hongguo.android", "com.example.other").toByteArray() to "UPDATE_APPLICATION_MISMATCH",
-            manifest.toString(Charsets.UTF_8).replace("/$repository/releases/download/", "/other-owner/other-app/releases/download/").toByteArray() to "UPDATE_APK_REPOSITORY_MISMATCH",
-        )
-        cases.forEach { (bad, code) ->
-            try {
-                UpdateRepository { FakeHttps(manifestUrl, 200, bad) }.check(manifestUrl, repository)
-                fail("Invalid metadata must fail")
-            } catch (error: IOException) {
-                assertStableUpdateError(error, code)
-            }
-        }
-    }
-
     @Test fun coroutineCancellationWithClearedThreadFlagStopsCleanly() = runBlocking {
         withTimeout(5_000) {
             val entered = CompletableDeferred<Unit>()
             var calls = 0
-            val connection = FakeHttps(manifestUrl, 200, responseAction = {
+            val connection = FakeHttps(releaseListUrl, 200, responseAction = {
                 entered.complete(Unit)
                 try {
                     CountDownLatch(1).await()
@@ -181,79 +200,13 @@ class UpdateHttpTest {
                 }
             })
             val job = launch {
-                UpdateRepository { calls++; connection }.check(manifestUrl, repository)
+                UpdateRepository { calls++; connection }.checkReleases(repository)
             }
             try { withTimeout(3_000) { entered.await() } }
             finally { job.cancelAndJoin() }
             assertTrue(job.isCancelled)
             assertEquals(1, calls)
             assertTrue(connection.closed)
-        }
-    }
-
-    @Test fun manifestRepositoryMustMatchExpectedRepositoryBeforeOpeningConnection() = runBlocking {
-        var calls = 0
-        try {
-            UpdateRepository { calls++; FakeHttps(manifestUrl, 200, manifest) }
-                .check("https://github.com/other-owner/other-app/releases/latest/download/update.json", repository)
-            fail("A foreign canonical manifest must fail")
-        } catch (error: IOException) { assertStableUpdateError(error, "UPDATE_CHECK_URL_INVALID") }
-        assertEquals(0, calls)
-    }
-
-    @Test fun betaChecksNewestPublishedPrereleaseWithUploadedManifest() = runBlocking {
-        val tag = "v0.10.0-beta.2"
-        val taggedManifest = "https://github.com/$repository/releases/download/$tag/update.json"
-        val releases = Json.stringify(listOf(
-            release("v0.10.0", 9, prerelease = false),
-            release("v0.10.0-beta.4", 8, draft = true),
-            release("v0.10.0-beta.3", 7, manifestState = "starter"),
-            release("v0.10.0-beta.1", 5),
-            release(tag, 6),
-        )).toByteArray()
-        val taggedBody = manifest.toString(Charsets.UTF_8).replace("v0.3.0/", "$tag/").toByteArray()
-        val connections = listOf(
-            FakeHttps(releaseListUrl, 200, releases),
-            FakeHttps(taggedManifest, 200, taggedBody),
-        )
-        val seen = mutableListOf<String>()
-        val update = UpdateRepository { uri ->
-            seen += uri.toString()
-            connections[seen.lastIndex]
-        }.checkBeta(repository)
-
-        assertEquals(listOf(releaseListUrl, taggedManifest), seen)
-        assertEquals("https://github.com/$repository/releases/download/$tag/app.apk", update?.apkUrl)
-        assertTrue(connections.all { it.closed && it.getRequestProperty("Authorization") == null })
-    }
-
-    @Test fun betaWithoutPublishedManifestReturnsNoUpdate() = runBlocking {
-        val releases = Json.stringify(listOf(release("v0.10.0", 9, prerelease = false))).toByteArray()
-        val seen = mutableListOf<String>()
-        val update = UpdateRepository { uri ->
-            seen += uri.toString()
-            FakeHttps(releaseListUrl, 200, releases)
-        }.checkBeta(repository)
-
-        assertNull(update)
-        assertEquals(listOf(releaseListUrl), seen)
-    }
-
-    @Test fun betaManifestPointingToDifferentReleaseTagFails() = runBlocking {
-        val tag = "v0.10.0-beta.1"
-        val releases = Json.stringify(listOf(release(tag, 9))).toByteArray()
-        val tagged = "https://github.com/$repository/releases/download/$tag/update.json"
-        try {
-            UpdateRepository { uri ->
-                when (uri.toString()) {
-                    releaseListUrl -> FakeHttps(releaseListUrl, 200, releases)
-                    tagged -> FakeHttps(tagged, 200, manifest)
-                    else -> error("Unexpected update route $uri")
-                }
-            }.checkBeta(repository)
-            fail("A Beta manifest pointing to a different release must fail")
-        } catch (error: IOException) {
-            assertStableUpdateError(error, "UPDATE_BETA_APK_TAG_MISMATCH")
         }
     }
 }

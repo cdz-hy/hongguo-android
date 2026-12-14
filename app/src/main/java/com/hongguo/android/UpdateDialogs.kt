@@ -82,7 +82,7 @@ internal fun parseUpdateNotes(raw: String): List<ReleaseNoteSection> {
 
     raw.lineSequence().forEach { line ->
         val trimmed = line.trim()
-        if (trimmed.isEmpty()) return@forEach
+        if (trimmed.isEmpty() || trimmed.matches(Regex("[-*_]{3,}"))) return@forEach
         if (trimmed.startsWith("#")) {
             flush()
             currentTitle = trimmed.trimStart('#').trim().ifEmpty { null }
@@ -91,6 +91,8 @@ internal fun parseUpdateNotes(raw: String): List<ReleaseNoteSection> {
                 .removePrefix("- ")
                 .removePrefix("* ")
                 .removePrefix("• ")
+                .replace("**", "")
+                .replace("`", "")
                 .trim()
             if (cleaned.isNotEmpty()) currentItems += cleaned
         }
@@ -195,10 +197,10 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                     fontWeight = FontWeight.ExtraBold,
                                 )
                                 if (update != null) {
-                                    Surface(shape = CircleShape, color = SoftOrange) {
+                                    Surface(shape = CircleShape, color = if (state.updateIsBeta) StatusBlueSoft else SoftOrange) {
                                         Text(
-                                            text = "新版本",
-                                            color = AccentInk,
+                                            text = if (state.updateIsBeta) "Beta" else "新版本",
+                                            color = if (state.updateIsBeta) StatusBlue else AccentInk,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),

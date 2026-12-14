@@ -57,13 +57,13 @@ class BackgroundUpdateFlowTest {
     }
 
     private fun fixtureUpdate(version: Long = 12L) = AppUpdate(
-        versionCode = version,
-        versionName = "0.10.0",
-        apkUrl = "https://github.com/cdz-hy/hongguo-android/releases/download/v0.10.0/hongguo-lite-v0.10.0.apk",
+        versionName = "0.10.1",
+        apkUrl = "https://github.com/cdz-hy/hongguo-android/releases/download/v0.10.1/hongguo-lite-v0.10.1.apk",
         sha256 = "b".repeat(64),
         sizeBytes = 4096,
-        minSdk = 26,
         notes = "### 新增\n- 支持后台静默下载更新",
+        versionCode = version,
+        minSdk = 26,
     )
 
     private fun tempApk(): File = Files.createTempFile("hg-update-test-", ".apk").toFile().also {
@@ -84,7 +84,11 @@ class BackgroundUpdateFlowTest {
             override fun <T : ViewModel> create(modelClass: Class<T>): T = UpdateViewModel(
                 application = TestApplication(),
                 preferences = MemoryPreferences(),
-                checkManifest = check,
+                checkReleases = { _, _ ->
+                    val next = check()
+                    ReleaseCheckOutcome(ReleaseCatalog(stable = next, latestIncludingBeta = next))
+                },
+                installedVersionName = "0.10.0",
                 installedVersionCode = installedVersion,
                 deviceSdk = 36,
                 downloadApk = download,
@@ -92,6 +96,7 @@ class BackgroundUpdateFlowTest {
                 createInstallerIntent = { installerIntent },
                 createPermissionIntent = { permissionIntent },
                 ioDispatcher = main,
+                autoCheckCooldownMs = 0L,
             ) as T
         }
         return ViewModelProvider(store, factory)[UpdateViewModel::class.java]

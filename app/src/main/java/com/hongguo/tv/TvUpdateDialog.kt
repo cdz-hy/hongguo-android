@@ -75,7 +75,7 @@ internal fun TvUpdateDialog(state: UpdateUiState, model: UpdateViewModel, activi
         ),
     ) {
         BackHandler(enabled = true) { model.dismiss() }
-        LaunchedEffect(focusKey, state.checking, state.installPermissionRequired, update?.versionCode) {
+        LaunchedEffect(focusKey, state.checking, state.installPermissionRequired, update?.tagName) {
             withFrameNanos { }
             runCatching { primaryFocus.requestFocus() }
         }
@@ -105,7 +105,11 @@ internal fun TvUpdateDialog(state: UpdateUiState, model: UpdateViewModel, activi
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = if (update != null) "发现新版本 v${update.versionName}" else "检查更新",
+                            text = when {
+                                update != null && state.updateIsBeta -> "发现 Beta 版本 v${update.versionName}"
+                                update != null -> "发现新版本 v${update.versionName}"
+                                else -> "检查更新"
+                            },
                             color = Color.White,
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,

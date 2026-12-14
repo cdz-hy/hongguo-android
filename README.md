@@ -23,9 +23,8 @@
 
 | 资源 | 链接 |
 | --- | --- |
-| 安装包（GitHub Releases） | [下载 v0.10.0 APK](https://github.com/cdz-hy/hongguo-android/releases/download/v0.10.0/hongguo-lite-v0.10.0.apk) |
+| 安装包（GitHub Releases） | [下载最新 APK](https://github.com/cdz-hy/hongguo-android/releases/latest) |
 | 全部版本与发布说明 | [GitHub Releases](https://github.com/cdz-hy/hongguo-android/releases) |
-| 对应源码与校验 | [v0.10.0 完整源码](https://github.com/cdz-hy/hongguo-android/releases/download/v0.10.0/hongguo-lite-v0.10.0-source.zip) · [SHA-256 校验文件](https://github.com/cdz-hy/hongguo-android/releases/download/v0.10.0/SHA256SUMS-v0.10.0.txt) |
 
 下载后打开 APK，按 Android 系统提示完成安装。
 
@@ -71,7 +70,7 @@
 | 弹幕与本集评论 | 支持官方弹幕与表情混排（开关、占比、字号、透明度、速度可调）及只读/登录发表剧评与分集评论 |
 | 个人红果账号 | 支持官网网页登录、扫码与手机验证码登录；支持读取云端收藏、历史与预约，以及可选的观看进度上报 |
 | 离线批量缓存 | 支持详情页与播放器选集抽屉单集、区间及滑动多选缓存，支持清晰度选择与按实测片源估算体积；默认按剧名分文件夹保存至 `Download/hongguo/`，支持 `.nomedia` 隐藏相册开关、并发控制、保留空间保护与优先本地秒播 |
-| 精简应用内更新 | 直连本仓库 GitHub Releases 检查正式版与可选 Beta 版更新，下载后校验大小、SHA-256、包名、版本与签名再交由系统安装 |
+| 精简应用内更新 | 直连本仓库 GitHub Releases API 检查正式版与可选 Beta 版更新，支持 ETag 缓存与冷启动节流；下载后校验大小、GitHub 原生 SHA-256、包名、版本防降级与签名再交由系统安装 |
 | 界面主题与 TV 端 | 暖白精修、沉浸暗场、内容卡片三套主题（支持深色跟随系统与经典/液态玻璃底栏），内置 Android TV 遥控器交互界面 |
 
 本机收藏和观看历史各最多保存 **200 部**，两份列表独立管理；推荐在本机按匿名与不同账号分别保留最近 **540 部**已推荐作品用于去重。
@@ -88,11 +87,11 @@
 
 ## 在线更新
 
-打开「**我的 → 关于软件 → 检查更新**」可手动检查更新；开启「启动时检查更新」后，冷启动会在后台静默检查一次，仅在存在兼容新版时提示。
+打开「**我的 → 关于软件 → 检查更新**」可手动检查更新；开启「启动时检查更新」后，冷启动会在后台按 6 小时冷却节流静默检查，仅在存在兼容新版时提示。
 
-- 更新清单与 APK 均直接从本仓库 [cdz-hy/hongguo-android Releases](https://github.com/cdz-hy/hongguo-android/releases) 通过匿名 HTTPS 获取，已精简移除第三方镜像/加速通道配置。
-- 安装前客户端会严格校验文件大小、SHA-256、`applicationId`、`versionCode`、`minSdk` 与安装签名证书，校验通过后交由 Android 系统确认安装。
-- 如需体验测试构建，可在「我的 → 关于软件」中开启「参与 Beta 版本更新」。[正式版更新清单](https://github.com/cdz-hy/hongguo-android/releases/latest/download/update.json)
+- 应用直接通过匿名 HTTPS 请求本仓库 [cdz-hy/hongguo-android Releases API](https://github.com/cdz-hy/hongguo-android/releases)，支持 `ETag / 304 Not Modified` 条件请求，已精简移除第三方代理/加速通道与额外清单文件。
+- 安装前客户端会严格校验文件大小、GitHub 原生 `SHA-256`、`applicationId`、`versionCode` 防降级、`versionName`、`minSdk` 与安装签名证书，校验通过后交由 Android 系统确认安装。
+- 如需体验测试构建，可在「我的 → 关于软件」中开启「参与 Beta 版本更新」。
 
 ## 播放、离线缓存与本机数据
 
@@ -130,7 +129,7 @@ Windows / PowerShell 构建调试包、单元测试与 Lint 检查：
 
 - Debug APK：`app/build/outputs/apk/debug/hongguo-lite-v0.10.0-debug.apk`
 - Release APK：`app/build/outputs/apk/release/hongguo-lite-v0.10.0-release.apk`（未签名配置时为 `hongguo-lite-v0.10.0-release-unsigned.apk`）
-- 发布资产打包脚本：执行 `pwsh -File scripts/prepare-release.ps1` 将生成 `hongguo-lite-v0.10.0.apk`、`hongguo-lite-v0.10.0-source.zip`、`update.json` 与 `SHA256SUMS-v0.10.0.txt`，详见 [发布指南](RELEASING.md)。
+- 发布 APK 校验脚本：执行 `powershell -ExecutionPolicy Bypass -File scripts/prepare-release.ps1` 将校验签名指纹并输出单个规范文件 `dist/hongguo-lite-v0.10.0.apk`，详见 [发布指南](RELEASING.md)。
 
 ### 项目结构
 
@@ -145,7 +144,7 @@ app/src/
 │   └── assets/                     # 上游参数与开源许可证文本
 ├── test/                           # JVM 单元测试
 └── androidTest/                    # Android 设备/Compose 测试
-scripts/prepare-release.ps1         # 规范化发布产物与清单生成脚本
+scripts/prepare-release.ps1         # 发布 APK 签名校验与规范化输出脚本
 ```
 
 ## 来源、开源协议与使用声明

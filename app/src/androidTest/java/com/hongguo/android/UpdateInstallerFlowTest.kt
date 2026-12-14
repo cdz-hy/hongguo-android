@@ -128,19 +128,19 @@ class UpdateInstallerFlowTest {
     }
 
     private fun metadata(): AppUpdate = AppUpdate(
-        versionCode = versionCode(installed) + 1,
         versionName = installed.versionName.orEmpty(),
         // Valid public-host syntax only. Every test must reject its existing cache before HTTP.
         apkUrl = "https://github.com/invalid-update-fixture/no-network/releases/download/fixture/update.apk",
         sha256 = sourceHash,
         sizeBytes = source.length(),
-        minSdk = context.applicationInfo.minSdkVersion,
         notes = "Device-only cached APK validation fixture",
+        versionCode = versionCode(installed) + 1,
+        minSdk = context.applicationInfo.minSdkVersion,
     )
 
     private fun cacheCopy(update: AppUpdate, apk: File = source): File {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val file = File(dir, "update-${update.versionCode}-${update.sha256.lowercase(Locale.ROOT)}.apk")
+        val file = File(dir, "update-${update.sha256.lowercase(Locale.ROOT)}.apk")
         apk.copyTo(file, overwrite = true)
         created += file
         return file
