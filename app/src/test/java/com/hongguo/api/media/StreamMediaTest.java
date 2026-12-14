@@ -133,6 +133,29 @@ public class StreamMediaTest {
         assertNull(Stream.cachedPath("123", "best"));
     }
 
+    @Test public void exportTrackFallsBackToBackupMirrorWhenPrimaryFails() throws Exception {
+        byte[] media = plainFixture();
+        Path out = root.resolve("export-out.mp4");
+        Path partial = root.resolve("export.enc.tmp");
+        Files.write(partial, new byte[]{0, 1, 2, 3}); // stale partial should be discarded cleanly on mirror switch
+        try (OneResponse failingPrimary = new OneResponse(503, new byte[0], 0, 2);
+             OneResponse healthyBackup = new OneResponse(200, media, media.length, 1)) {
+            Stream.VideoTrack track = new Stream.VideoTrack();
+            track.url = failingPrimary.url();
+            track.backupUrls.add(healthyBackup.url());
+            track.encrypt = false;
+            track.definition = "1080p";
+            Method method = Stream.class.getDeclaredMethod(
+                    "exportTrack", Stream.VideoTrack.class, Path.class, Path.class, Stream.Progress.class);
+            method.setAccessible(true);
+            Stream.ExportResult result = (Stream.ExportResult) method.invoke(null, track, out, partial, null);
+            assertEquals("1080p", result.qualityLabel);
+            assertEquals(media.length, result.sizeBytes);
+            assertArrayEquals(media, Files.readAllBytes(out));
+            assertFalse(Files.exists(partial));
+        }
+    }
+
     private Path output() { return root.resolve("stream-cache").resolve("123_best.resolution.play.mp4"); }
 
     private void assertNoTemporaryFiles() throws IOException {
@@ -191,18 +214,30 @@ public class StreamMediaTest {
         final Thread thread;
         volatile Throwable failure;
         OneResponse(byte[] bytes, int declaredLength) throws IOException {
-            server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+            this(200, bytes, declaredLength, 1);
+        }
+        OneResponse(int statusCode, byte[] bytes, int declaredLength) throws IOException {
+            this(statusCode, bytes, declaredLength, 1);
+        }
+        OneResponse(int statusCode, byte[] bytes, int declaredLength, int maxRequests) throws IOException {
+            server = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"));
             thread = new Thread(() -> {
-                try (Socket socket = server.accept()) {
-                    socket.setSoTimeout(3000);
-                    BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
-                    String line;
-                    while ((line = reader.readLine()) != null && !line.isEmpty()) { }
-                    OutputStream out = socket.getOutputStream();
-                    out.write(("HTTP/1.1 200 OK\r\nContent-Length: " + declaredLength + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
-                    out.write(bytes);
-                    out.flush();
-                } catch (Throwable e) { if (!server.isClosed()) failure = e; }
+                for (int i = 0; i < maxRequests && !server.isClosed(); i++) {
+                    try (Socket socket = server.accept()) {
+                        socket.setSoTimeout(3000);
+                        BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+                        String line;
+                        while ((line = reader.readLine()) != null && !line.isEmpty()) { }
+                        OutputStream out = socket.getOutputStream();
+                        String reason = statusCode == 200 ? "OK" : "Error";
+                        out.write(("HTTP/1.1 " + statusCode + " " + reason + "\r\nContent-Length: " + declaredLength + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                        if (bytes.length > 0) out.write(bytes);
+                        out.flush();
+                    } catch (Throwable e) {
+                        if (!server.isClosed()) failure = e;
+                        break;
+                    }
+                }
             }, "synthetic-media-origin");
             thread.setDaemon(true);
             thread.start();

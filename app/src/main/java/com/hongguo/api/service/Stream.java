@@ -387,20 +387,27 @@ public final class Stream {
         Path raw = null;
         Path playable = Files.createTempFile(parent, "export-play-", ".tmp");
         boolean deleteEncryptedOnFinally = (partialEncryptedFile == null);
+        boolean hadPartialBefore = Files.isRegularFile(encrypted) && Files.size(encrypted) > 0L;
         try {
-            downloadResumable(track.url, encrypted, progress, track.publicDurationSeconds != null);
+            downloadTrackResumable(track, encrypted, progress);
             checkCancelled(progress);
             update(progress, "processing", 0, -1);
-            if (track.encrypt) {
-                raw = Files.createTempFile(parent, "export-raw-", ".tmp");
-                decryptSamples(track.spadeA, encrypted, raw, progress);
-                checkCancelled(progress);
-                if (!Mp4.stripEncryption(raw, playable)) {
-                    throw new IOException("本集媒体封装暂不支持，请尝试其他清晰度");
+            try {
+                if (track.encrypt) {
+                    raw = Files.createTempFile(parent, "export-raw-", ".tmp");
+                    decryptSamples(track.spadeA, encrypted, raw, progress);
+                    checkCancelled(progress);
+                    if (!Mp4.stripEncryption(raw, playable)) {
+                        throw new IOException("本集媒体封装暂不支持，请尝试其他清晰度");
+                    }
+                } else {
+                    validateMp4AndDuration(encrypted, true, track.publicDurationSeconds);
+                    copy(encrypted, playable, progress);
                 }
-            } else {
-                validateMp4AndDuration(encrypted, true, track.publicDurationSeconds);
-                copy(encrypted, playable, progress);
+            } catch (Exception processingError) {
+                // If an existing partial file was spliced with a different rendition, drop it so retries start clean.
+                if (hadPartialBefore) deleteEncryptedOnFinally = true;
+                throw processingError;
             }
             checkCancelled(progress);
             double duration = validateMp4AndDuration(playable, true, track.publicDurationSeconds);
@@ -420,11 +427,46 @@ public final class Stream {
         }
     }
 
-    private static long downloadResumable(String url, Path dest, Progress progress, boolean guest) throws IOException {
-        return downloadResumable(url, dest, progress, guest, true);
+    /** Tries the primary media URL first, then falls back to declared CDN mirrors on transient errors. */
+    private static void downloadTrackResumable(VideoTrack track, Path dest, Progress progress) throws IOException {
+        List<String> candidates = new ArrayList<>();
+        if (track.url != null && !track.url.isEmpty()) candidates.add(track.url);
+        if (track.backupUrls != null) {
+            for (String mirror : track.backupUrls) {
+                if (mirror != null && !mirror.isEmpty() && !candidates.contains(mirror)) {
+                    candidates.add(mirror);
+                }
+            }
+        }
+        if (candidates.isEmpty()) throw new IOException("暂时无法获取本集播放信息");
+        boolean guest = track.publicDurationSeconds != null;
+        IOException lastFailure = null;
+        for (int i = 0; i < candidates.size(); i++) {
+            checkCancelled(progress);
+            try {
+                // Only resume an existing partial file on the primary URL; switching to a mirror starts clean.
+                downloadResumable(candidates.get(i), dest, progress, guest, i == 0, 1);
+                return;
+            } catch (CancellationException cancelled) {
+                throw cancelled;
+            } catch (InterruptedIOException interrupted) {
+                if (interrupted instanceof java.net.SocketTimeoutException) {
+                    lastFailure = interrupted;
+                } else {
+                    throw interrupted;
+                }
+            } catch (IOException error) {
+                lastFailure = error;
+            }
+            checkCancelled(progress);
+            if (i + 1 < candidates.size()) {
+                deleteQuietly(dest);
+            }
+        }
+        throw lastFailure != null ? lastFailure : new IOException("媒体下载失败，请重试");
     }
 
-    private static long downloadResumable(String url, Path dest, Progress progress, boolean guest, boolean allowResume) throws IOException {
+    private static long downloadResumable(String url, Path dest, Progress progress, boolean guest, boolean allowResume, int midStreamRetries) throws IOException {
         checkCancelled(progress);
         URI uri;
         try { uri = URI.create(url); } catch (IllegalArgumentException e) {
@@ -448,7 +490,7 @@ public final class Stream {
                 connection = (HttpURLConnection) uri.toURL().openConnection();
                 connection.setInstanceFollowRedirects(!guest);
                 connection.setConnectTimeout(15000);
-                connection.setReadTimeout(10000);
+                connection.setReadTimeout(20000);
                 connection.setRequestProperty("User-Agent", "Mozilla/5.0");
                 connection.setRequestProperty("Accept-Encoding", "identity");
                 if (existing > 0L) {
@@ -465,10 +507,12 @@ public final class Stream {
                 connection.disconnect();
             }
             checkCancelled(progress);
-            if (existing > 0L && status == 416) {
+            if (existing > 0L && status != 200 && status != 206) {
+                // Some CDN edges reject Range with 400/403/416/5xx; reset stale partial and retry full GET once.
                 connection.disconnect();
+                connection = null;
                 deleteQuietly(dest);
-                return downloadResumable(url, dest, progress, guest, false);
+                return downloadResumable(url, dest, progress, guest, false, midStreamRetries);
             }
             if (status != 200 && status != 206) {
                 throw new IOException("媒体下载失败（HTTP " + status + "）");
@@ -516,7 +560,14 @@ public final class Stream {
                 }
             }
             checkCancelled(progress);
-            if (got == 0 || (total >= 0 && got != total)) throw new IOException("媒体下载不完整，请重试");
+            if (got == 0 || (total >= 0 && got != total)) {
+                if (total > 0 && got > existing && got < total && midStreamRetries > 0) {
+                    connection.disconnect();
+                    connection = null;
+                    return downloadResumable(url, dest, progress, guest, true, midStreamRetries - 1);
+                }
+                throw new IOException("媒体下载不完整，请重试");
+            }
             update(progress, "downloading", got, total > 0 ? total : got);
             return got;
         } finally {

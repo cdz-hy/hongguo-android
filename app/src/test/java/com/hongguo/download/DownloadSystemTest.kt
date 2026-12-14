@@ -3,6 +3,8 @@ package com.hongguo.download
 import com.hongguo.android.DramaCard
 import com.hongguo.android.DramaDetail
 import com.hongguo.android.Episode
+import com.hongguo.android.readableFailure
+import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -161,5 +163,14 @@ class DownloadSystemTest {
         // Invalid start index falls back to start of list
         val fromStart = DragSelectRangeMath.pickNextBatch(emptySet(), ids, selectable, startPos = -1, count = 2)
         assertEquals(setOf("e1", "e2"), fromStart)
+    }
+
+    @Test
+    fun readableFailureDistinguishesHttpAndIncompleteTransferErrors() {
+        assertTrue(readableFailure(IOException("媒体下载失败（HTTP 403）"), "缓存").contains("过期或受限"))
+        assertTrue(readableFailure(IOException("媒体下载失败（HTTP 404）"), "缓存").contains("404"))
+        assertTrue(readableFailure(IOException("媒体下载失败（HTTP 502）"), "缓存").contains("繁忙"))
+        assertTrue(readableFailure(IOException("媒体下载不完整，请重试"), "缓存").contains("传输中断"))
+        assertTrue(readableFailure(IOException("媒体服务要求稍后重试"), "缓存").contains("限流"))
     }
 }

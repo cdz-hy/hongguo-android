@@ -11,6 +11,7 @@ import com.hongguo.android.DramaDetail
 import com.hongguo.android.Episode
 import com.hongguo.android.readableFailure
 import com.hongguo.api.service.AppSource
+import com.hongguo.api.service.PublicEpisodeSource
 import com.hongguo.api.service.Stream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +27,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -102,6 +105,7 @@ internal class DownloadRepository(context: Context) {
     private val probedBytes = ConcurrentHashMap<String, Long>()
     private val probesInFlight = ConcurrentHashMap<String, Boolean>()
     private val schedulerLock = Any()
+    private val resolveMutex = Mutex()
 
     @Volatile private var playbackPreparing = false
     @Volatile private var allowCellularOnce = false
@@ -650,6 +654,87 @@ internal class DownloadRepository(context: Context) {
         }
     }
 
+    fun retryFailed(seriesId: String? = null) {
+        val settings = settingsStore.state.value
+        val waitingWifi = settings.wifiOnly && !isUnmetered && !allowCellularOnce
+        scope.launch {
+            val now = System.currentTimeMillis()
+            store.mutate { snapshot ->
+                val updated = snapshot.episodes.mapValues { (_, record) ->
+                    val matchesSeries = seriesId == null || record.seriesId == seriesId
+                    if (matchesSeries && (record.status == DownloadTaskStatus.FAILED || record.status == DownloadTaskStatus.INSUFFICIENT_SPACE)) {
+                        deleteTaskTempFiles(record.key)
+                        record.copy(
+                            status = if (waitingWifi) DownloadTaskStatus.WAITING_WIFI else DownloadTaskStatus.QUEUED,
+                            errorMessage = null,
+                            downloadedBytes = 0L,
+                            totalBytes = -1L,
+                            speedBytesPerSec = 0L,
+                            updatedAt = now,
+                        )
+                    } else record
+                }
+                snapshot.copy(episodes = updated)
+            }
+            pumpQueue()
+        }
+    }
+
+    fun pauseSeries(seriesId: String) {
+        val prefix = "$seriesId:"
+        runningJobs.keys.filter { it.startsWith(prefix) }.forEach { key -> runningJobs.remove(key)?.cancel() }
+        scope.launch {
+            val now = System.currentTimeMillis()
+            store.mutate { snapshot ->
+                val updated = snapshot.episodes.mapValues { (_, record) ->
+                    if (record.seriesId == seriesId && (record.status.isQueuedOrActive || record.status == DownloadTaskStatus.WAITING_WIFI)) {
+                        record.copy(status = DownloadTaskStatus.PAUSED, speedBytesPerSec = 0L, updatedAt = now)
+                    } else record
+                }
+                snapshot.copy(episodes = updated)
+            }
+            pumpQueue()
+        }
+    }
+
+    fun resumeSeries(seriesId: String) {
+        val settings = settingsStore.state.value
+        val waitingWifi = settings.wifiOnly && !isUnmetered && !allowCellularOnce
+        scope.launch {
+            val now = System.currentTimeMillis()
+            store.mutate { snapshot ->
+                val updated = snapshot.episodes.mapValues { (_, record) ->
+                    if (record.seriesId == seriesId && record.status.canResume) {
+                        record.copy(
+                            status = if (waitingWifi) DownloadTaskStatus.WAITING_WIFI else DownloadTaskStatus.QUEUED,
+                            errorMessage = null,
+                            updatedAt = now,
+                        )
+                    } else record
+                }
+                snapshot.copy(episodes = updated)
+            }
+            pumpQueue()
+        }
+    }
+
+    fun allowCellularOnceAndResume() {
+        allowCellularOnce = true
+        extraUiState.update { it.copy(allowCellularOnce = true) }
+        scope.launch {
+            val now = System.currentTimeMillis()
+            store.mutate { snapshot ->
+                val updated = snapshot.episodes.mapValues { (_, record) ->
+                    if (record.status == DownloadTaskStatus.WAITING_WIFI) {
+                        record.copy(status = DownloadTaskStatus.QUEUED, errorMessage = null, updatedAt = now)
+                    } else record
+                }
+                snapshot.copy(episodes = updated)
+            }
+            pumpQueue()
+        }
+    }
+
     fun cancelAndRemoveTask(seriesId: String, episodeId: String) {
         val key = episodeDownloadKey(seriesId, episodeId)
         runningJobs.remove(key)?.cancel()
@@ -938,69 +1023,13 @@ internal class DownloadRepository(context: Context) {
         }
 
         try {
-            // Respect 300ms throttle jitter between consecutive episode track resolutions.
-            val elapsedSinceLast = System.currentTimeMillis() - lastResolveAtMs
-            if (elapsedSinceLast in 0 until 320L) {
-                delay(320L - elapsedSinceLast)
-            }
-            lastResolveAtMs = System.currentTimeMillis()
-
             val safeKey = key.replace(':', '_')
             tempDir.mkdirs()
             val partialFile = File(tempDir, "$safeKey.enc.tmp")
             val readyFile = File(tempDir, "$safeKey.ready.tmp")
             if (readyFile.exists()) readyFile.delete()
 
-            var lastSpeedAt = SystemClock.elapsedRealtime()
-            var lastSpeedBytes = 0L
-            var smoothedSpeed = 0L
-            var lastUiPushAt = 0L
-
-            val progressListener = object : Stream.Progress {
-                override fun update(stage: String, done: Long, total: Long) {
-                    val nowElapsed = SystemClock.elapsedRealtime()
-                    val status = when (stage) {
-                        "resolving", "waiting" -> DownloadTaskStatus.RESOLVING
-                        "downloading" -> DownloadTaskStatus.DOWNLOADING
-                        "processing" -> DownloadTaskStatus.PROCESSING
-                        "ready", "cached" -> DownloadTaskStatus.EXPORTING
-                        else -> DownloadTaskStatus.DOWNLOADING
-                    }
-                    if (stage == "downloading" && done > lastSpeedBytes) {
-                        val dt = (nowElapsed - lastSpeedAt).coerceAtLeast(1L)
-                        if (dt >= 400L) {
-                            val instant = ((done - lastSpeedBytes) * 1000L) / dt
-                            smoothedSpeed = if (smoothedSpeed == 0L) instant else (smoothedSpeed * 3 + instant) / 4
-                            lastSpeedAt = nowElapsed
-                            lastSpeedBytes = done
-                        }
-                    }
-                    val stageChanged = store.state.value.episodes[key]?.status != status
-                    if (!stageChanged && nowElapsed - lastUiPushAt < 250L) return
-                    lastUiPushAt = nowElapsed
-                    updateTaskProgress(
-                        key = key,
-                        status = status,
-                        done = done,
-                        total = total,
-                        speed = if (status == DownloadTaskStatus.DOWNLOADING) smoothedSpeed else 0L,
-                    )
-                }
-
-                override fun isCancelled(): Boolean =
-                    Thread.currentThread().isInterrupted || runningJobs[key]?.isActive != true
-            }
-
-            val exportedTemp = withContext(Dispatchers.IO) {
-                Stream.exportDecrypted(
-                    initial.episodeId,
-                    initial.quality,
-                    initial.seriesId,
-                    readyFile.toPath(),
-                    partialFile.toPath(),
-                    progressListener,
-                )
-            }
+            val exportedTemp = exportWithTransientRetry(initial, key, readyFile, partialFile)
 
             updateTaskProgress(
                 key = key,
@@ -1067,6 +1096,128 @@ internal class DownloadRepository(context: Context) {
         }
     }
 
+    /**
+     * Serializes consecutive episode track resolutions via [resolveMutex] to avoid burst rate limits,
+     * and automatically retries transient CDN / network / truncated-stream failures with clean temp files.
+     */
+    private suspend fun exportWithTransientRetry(
+        initial: EpisodeDownloadRecord,
+        key: String,
+        readyFile: File,
+        partialFile: File,
+    ): Stream.ExportResult {
+        var attempt = 0
+        while (true) {
+            resolveMutex.withLock {
+                val nowMs = SystemClock.elapsedRealtime()
+                val elapsed = nowMs - lastResolveAtMs
+                if (lastResolveAtMs > 0L && elapsed in 0 until RESOLVE_SPACING_MS) {
+                    delay(RESOLVE_SPACING_MS - elapsed)
+                }
+                lastResolveAtMs = SystemClock.elapsedRealtime()
+            }
+
+            var lastSpeedAt = SystemClock.elapsedRealtime()
+            var lastSpeedBytes = 0L
+            var smoothedSpeed = 0L
+            var lastUiPushAt = 0L
+
+            val progressListener = object : Stream.Progress {
+                override fun update(stage: String, done: Long, total: Long) {
+                    val nowElapsed = SystemClock.elapsedRealtime()
+                    val status = when (stage) {
+                        "resolving", "waiting" -> DownloadTaskStatus.RESOLVING
+                        "downloading" -> DownloadTaskStatus.DOWNLOADING
+                        "processing" -> DownloadTaskStatus.PROCESSING
+                        "ready", "cached" -> DownloadTaskStatus.EXPORTING
+                        else -> DownloadTaskStatus.DOWNLOADING
+                    }
+                    if (stage == "downloading" && done > lastSpeedBytes) {
+                        val dt = (nowElapsed - lastSpeedAt).coerceAtLeast(1L)
+                        if (dt >= 400L) {
+                            val instant = ((done - lastSpeedBytes) * 1000L) / dt
+                            smoothedSpeed = if (smoothedSpeed == 0L) instant else (smoothedSpeed * 3 + instant) / 4
+                            lastSpeedAt = nowElapsed
+                            lastSpeedBytes = done
+                        }
+                    }
+                    val stageChanged = store.state.value.episodes[key]?.status != status
+                    if (!stageChanged && nowElapsed - lastUiPushAt < 250L) return
+                    lastUiPushAt = nowElapsed
+                    updateTaskProgress(
+                        key = key,
+                        status = status,
+                        done = done,
+                        total = total,
+                        speed = if (status == DownloadTaskStatus.DOWNLOADING) smoothedSpeed else 0L,
+                    )
+                }
+
+                override fun isCancelled(): Boolean =
+                    Thread.currentThread().isInterrupted || runningJobs[key]?.isActive != true
+            }
+
+            try {
+                return withContext(Dispatchers.IO) {
+                    Stream.exportDecrypted(
+                        initial.episodeId,
+                        initial.quality,
+                        initial.seriesId,
+                        readyFile.toPath(),
+                        partialFile.toPath(),
+                        progressListener,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val currentStatus = store.state.value.episodes[key]?.status
+                val settings = settingsStore.state.value
+                val blockedByWifi = settings.wifiOnly && !isUnmetered && !allowCellularOnce
+                if (currentStatus == DownloadTaskStatus.PAUSED ||
+                    currentStatus == DownloadTaskStatus.WAITING_WIFI ||
+                    blockedByWifi ||
+                    !isTransientDownloadFailure(error) ||
+                    attempt >= MAX_TRANSIENT_RETRIES
+                ) {
+                    throw error
+                }
+                attempt++
+                runCatching { partialFile.delete() }
+                runCatching { readyFile.delete() }
+                updateTaskProgress(
+                    key = key,
+                    status = DownloadTaskStatus.RESOLVING,
+                    done = 0L,
+                    total = -1L,
+                    speed = 0L,
+                    note = "网络波动，自动重试 ($attempt/$MAX_TRANSIENT_RETRIES)…",
+                )
+                delay(TRANSIENT_RETRY_BASE_MS * attempt)
+            }
+        }
+    }
+
+    private fun isTransientDownloadFailure(error: Throwable): Boolean {
+        val chain = generateSequence(error) { it.cause }.take(8).toList()
+        if (chain.any {
+                it is StoragePermissionRequiredException ||
+                    it is SafTreeUnavailableException ||
+                    it is AppSource.PlaybackRejectedException ||
+                    it is PublicEpisodeSource.GuestUnavailableException ||
+                    it is IllegalArgumentException
+            }) {
+            return false
+        }
+        val hint = chain.joinToString(" ") { it.message.orEmpty() }.lowercase()
+        if (hint.contains("bytevc2") || hint.contains("no space") || hint.contains("enospc") ||
+            hint.contains("暂不支持") || hint.contains("超出支持的大小限制")
+        ) {
+            return false
+        }
+        return true
+    }
+
     private fun coroutineIsActive(key: String): Boolean =
         runningJobs[key]?.isActive == true
 
@@ -1076,6 +1227,7 @@ internal class DownloadRepository(context: Context) {
         done: Long,
         total: Long,
         speed: Long,
+        note: String? = null,
     ) {
         store.mutate(persist = false) { snapshot ->
             val current = snapshot.episodes[key] ?: return@mutate snapshot
@@ -1087,7 +1239,7 @@ internal class DownloadRepository(context: Context) {
                 downloadedBytes = if (done >= 0L) done else current.downloadedBytes,
                 totalBytes = if (total > 0L) total else current.totalBytes,
                 speedBytesPerSec = speed,
-                errorMessage = null,
+                errorMessage = note,
                 updatedAt = System.currentTimeMillis(),
             )
             snapshot.copy(episodes = snapshot.episodes + (key to next))
@@ -1195,5 +1347,11 @@ internal class DownloadRepository(context: Context) {
                 pumpQueue()
             }
         }
+    }
+
+    private companion object {
+        const val RESOLVE_SPACING_MS = 450L
+        const val MAX_TRANSIENT_RETRIES = 2
+        const val TRANSIENT_RETRY_BASE_MS = 1_200L
     }
 }

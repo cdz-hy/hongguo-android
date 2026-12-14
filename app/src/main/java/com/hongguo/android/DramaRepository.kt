@@ -364,6 +364,13 @@ fun readableFailure(error: Throwable, action: String): String {
         hint.contains("解密") || hint.contains("cenc") || hint.contains("decrypt") ||
             hint.contains("封装") || hint.contains("媒体校验") || hint.contains("密钥格式") ||
             hint.contains("媒体索引") || hint.contains("媒体样本") -> "该集媒体格式暂不支持，可重试或选择其他集。"
+        hint.contains("下载不完整") -> "本集传输中断，请点击重试。"
+        hint.contains("http 403") || hint.contains("http 410") -> "片源下载链接已过期或受限，请重试获取新链接。"
+        hint.contains("http 404") -> "本集视频片源暂不可用（HTTP 404），可稍后重试。"
+        hint.contains("http 5") -> "片源服务器临时繁忙，请稍后重试。"
+        hint.contains("媒体服务要求稍后重试") -> "片源服务限流，请稍后重试。"
+        hint.contains("暂时无法获取本集播放信息") -> "暂未获取到本集有效片源，可稍后重试。"
+        hint.contains("文件大小异常") || hint.contains("超出支持的大小限制") -> "本集视频文件大小异常，暂无法缓存。"
         else -> "${action}失败，请检查网络后重试。"
     }
 }

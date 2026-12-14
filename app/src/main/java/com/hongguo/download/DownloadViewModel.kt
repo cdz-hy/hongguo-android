@@ -34,6 +34,14 @@ internal class DownloadViewModel(application: Application) : AndroidViewModel(ap
 
     fun resumeAll() = repository.resumeAll()
 
+    fun retryFailed(seriesId: String? = null) = repository.retryFailed(seriesId)
+
+    fun pauseSeries(seriesId: String) = repository.pauseSeries(seriesId)
+
+    fun resumeSeries(seriesId: String) = repository.resumeSeries(seriesId)
+
+    fun allowCellularOnceAndResume() = repository.allowCellularOnceAndResume()
+
     fun cancelAndRemoveTask(seriesId: String, episodeId: String) =
         repository.cancelAndRemoveTask(seriesId, episodeId)
 
