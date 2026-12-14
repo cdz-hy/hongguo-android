@@ -367,7 +367,7 @@ internal fun CardsDiscover(state: HongguoUiState, model: HongguoViewModel) {
     if (wide) {
         WarmTwoPane(
             left = {
-                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp + LocalNavClearance.current),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     DiscoverSharedHeader(
                         state = state,

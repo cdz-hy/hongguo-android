@@ -149,7 +149,7 @@ internal fun MyScreen(
         WarmTwoPane(
             left = {
                 Column(
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp + navClearance),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Box(Modifier.onSizeChanged { accountCardHeight = with(density) { it.height.toDp() } }) {

@@ -283,7 +283,7 @@ internal fun CategoryScreen(state: HongguoUiState, model: HongguoViewModel) {
         WarmTwoPane(
             left = {
                 Column(
-                    Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+                    Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp + LocalNavClearance.current),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     DiscoverSharedHeader(

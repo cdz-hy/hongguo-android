@@ -1,6 +1,7 @@
 package com.hongguo.android
 
 import android.content.res.Configuration
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -44,5 +45,42 @@ class PlayerSystemBarsTest {
         assertTrue(isSidewaysDrag(40f, 10f))
         assertFalse(isSidewaysDrag(30f, 20f))
         assertFalse(isSidewaysDrag(10f, 60f))
+    }
+
+    @Test fun bottomClearanceAllowsEdgeToEdgeSecondaryPagesAndDockedBars() {
+        assertTrue(shouldKeepBottomScaffoldInset(classicBottomBar = true, feedCommentsOpen = false))
+        assertTrue(shouldKeepBottomScaffoldInset(classicBottomBar = false, feedCommentsOpen = true))
+        assertFalse(shouldKeepBottomScaffoldInset(classicBottomBar = false, feedCommentsOpen = false))
+
+        // Floating glass bar owns full bottom clearance (includes nav bar + capsule height).
+        assertEquals(
+            100.dp,
+            resolveBottomNavClearance(
+                glassBottom = true,
+                keepBottomInset = false,
+                floatingClearance = 100.dp,
+                systemNavBottom = 24.dp,
+            ),
+        )
+        // Docked classic bar or comments footer absorbs bottom inset at the Scaffold level.
+        assertEquals(
+            0.dp,
+            resolveBottomNavClearance(
+                glassBottom = false,
+                keepBottomInset = true,
+                floatingClearance = 0.dp,
+                systemNavBottom = 24.dp,
+            ),
+        )
+        // Secondary pages and wide layouts draw behind the transparent nav bar and pad scroll content by nav bar height.
+        assertEquals(
+            24.dp,
+            resolveBottomNavClearance(
+                glassBottom = false,
+                keepBottomInset = false,
+                floatingClearance = 0.dp,
+                systemNavBottom = 24.dp,
+            ),
+        )
     }
 }

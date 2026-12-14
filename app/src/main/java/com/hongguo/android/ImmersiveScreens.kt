@@ -801,7 +801,7 @@ internal fun ImmersiveTheater(state: HongguoUiState, model: HongguoViewModel) {
     if (isWideLayout()) {
         WarmTwoPane(
             left = {
-                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp + LocalNavClearance.current),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     DiscoverSharedHeader(
                         state = state,
@@ -930,6 +930,7 @@ private fun TheaterTopFiveRail(ranked: List<DramaCard>, model: HongguoViewModel,
 /** Filter groups in a sheet; shared by 剧场 (B) and 发现 (C). Applying closes the sheet. */
 @Composable
 internal fun FilterSheetContent(state: HongguoUiState, model: HongguoViewModel, onDone: () -> Unit) {
+    ImmersiveDialogWindow()
     Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).padding(horizontal = 20.dp)
         .verticalScroll(rememberScrollState()).testTag("filter_sheet"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("筛选", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)

@@ -192,7 +192,15 @@ class MainActivity : ComponentActivity() {
                     val wide = isWideLayout()
                     val glassRail = floatingNav && wide
                     val glassBottom = floatingNav && !wide
-                    val navClearance = if (glassBottom) floatingNavClearance() else 0.dp
+                    val classicBottomBar = showNav && !floatingNav && !wide
+                    val keepBottomInset = shouldKeepBottomScaffoldInset(classicBottomBar, feedCommentsOpen)
+                    val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    val navClearance = resolveBottomNavClearance(
+                        glassBottom = glassBottom,
+                        keepBottomInset = keepBottomInset,
+                        floatingClearance = if (glassBottom) floatingNavClearance() else 0.dp,
+                        systemNavBottom = navBottomInset,
+                    )
                     val railClearance = if (glassRail) GlassRailWidth + GlassRailMargin * 2 else 0.dp
                     var previewSurfaceVisible by remember { mutableStateOf(false) }
                     val reportPreviewSurface = remember { { visible: Boolean -> previewSurfaceVisible = visible } }
@@ -223,7 +231,7 @@ class MainActivity : ComponentActivity() {
                         val safeEnd = if (glassRail) maxOf(safe.calculateEndPadding(direction), insets.calculateEndPadding(direction))
                             else insets.calculateEndPadding(direction)
                         val pagePadding = PaddingValues(start = safeStart, top = 0.dp, end = safeEnd,
-                            bottom = if (glassBottom) 0.dp else insets.calculateBottomPadding())
+                            bottom = if (keepBottomInset) insets.calculateBottomPadding() else 0.dp)
                         Box(Modifier.fillMaxSize()) {
                         if (feedCommentsOpen) Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                             .height(pagePadding.calculateBottomPadding()).background(EpisodeCommentsFooterColor))
@@ -403,9 +411,14 @@ class MainActivity : ComponentActivity() {
                 }
                 if (commentLoginVisible && !signedIn) Dialog(onDismissRequest = { commentLoginVisible = false },
                     properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-                    CompositionLocalProvider(LocalAccountHeroUnderBar provides {}) {
+                    ImmersiveDialogWindow(darkNavigationBar = dark)
+                    val dialogNavClearance = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    CompositionLocalProvider(
+                        LocalAccountHeroUnderBar provides {},
+                        LocalNavClearance provides dialogNavClearance,
+                    ) {
                         Box(Modifier.fillMaxSize().background(Canvas)
-                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
                             AccountScreen(accountModel, onBack = { commentLoginVisible = false },
                                 onOpenLibrary = {}, onOpenHistory = {})
                         }
@@ -511,6 +524,22 @@ internal fun AnimatedContentTransitionScope<String>.pageTransition(from: String,
             .togetherWith(slideOutHorizontally(slide) { it })
         else -> EnterTransition.None.togetherWith(ExitTransition.None)
     }.using(null).apply { targetContentZIndex = toDepth.toFloat() }
+}
+
+/** Keeps Scaffold's bottom inset only when a docked bar or feed comments footer owns the bottom band. */
+internal fun shouldKeepBottomScaffoldInset(classicBottomBar: Boolean, feedCommentsOpen: Boolean): Boolean =
+    classicBottomBar || feedCommentsOpen
+
+/** Bottom content clearance so scrollable lists flow behind the transparent navigation bar yet scroll clear of it. */
+internal fun resolveBottomNavClearance(
+    glassBottom: Boolean,
+    keepBottomInset: Boolean,
+    floatingClearance: androidx.compose.ui.unit.Dp,
+    systemNavBottom: androidx.compose.ui.unit.Dp,
+): androidx.compose.ui.unit.Dp = when {
+    glassBottom -> floatingClearance
+    keepBottomInset -> 0.dp
+    else -> systemNavBottom
 }
 
 /** Pages whose own picture or hero fills the area behind the status bar (they pad their top controls themselves). */

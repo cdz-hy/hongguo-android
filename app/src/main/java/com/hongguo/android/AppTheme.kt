@@ -1,5 +1,7 @@
 package com.hongguo.android
 
+import android.os.Build
+import android.view.Window
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -26,10 +28,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
@@ -270,21 +275,49 @@ internal val StatusWarnSoft: Color @Composable @ReadOnlyComposable get() = Local
 internal val StatusBlue: Color @Composable @ReadOnlyComposable get() = LocalHongguoPalette.current.statusBlue
 internal val StatusBlueSoft: Color @Composable @ReadOnlyComposable get() = LocalHongguoPalette.current.statusBlueSoft
 
-private val LightNavigationScrim = android.graphics.Color.argb(0xe6, 0xFF, 0xFF, 0xFF)
-private val DarkNavigationScrim = android.graphics.Color.argb(0x80, 0x1b, 0x1b, 0x1b)
+/** Removes the system divider and API 29+ forced translucent contrast scrim from the navigation bar. */
+internal fun applyImmersiveNavigationBarWindow(window: Window) {
+    @Suppress("DEPRECATION")
+    if (Build.VERSION.SDK_INT in Build.VERSION_CODES.P until Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        window.navigationBarDividerColor = android.graphics.Color.TRANSPARENT
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        window.isNavigationBarContrastEnforced = false
+    }
+}
 
 /**
- * Window background plus system-bar styles for [palette]. Going through enableEdgeToEdge keeps icons, the
- * API 26-28 navigation-bar scrim and the API 29+ contrast handling consistent with the theme, not the system mode.
+ * Window background plus transparent edge-to-edge system-bar styles for [palette].
+ * Both status bar and navigation bar stay fully transparent while icon polarity follows [palette], not system mode.
  */
 internal fun ComponentActivity.applyThemeWindow(palette: HongguoPalette, statusBarOverPicture: Boolean = false) {
     window.setBackgroundDrawable(palette.canvas.toArgb().toDrawable())
     val transparent = android.graphics.Color.TRANSPARENT
     enableEdgeToEdge(
         statusBarStyle = if (palette.isDark || statusBarOverPicture) SystemBarStyle.dark(transparent) else SystemBarStyle.light(transparent, transparent),
-        navigationBarStyle = if (palette.isDark) SystemBarStyle.dark(DarkNavigationScrim)
-            else SystemBarStyle.light(LightNavigationScrim, DarkNavigationScrim),
+        navigationBarStyle = if (palette.isDark) SystemBarStyle.dark(transparent) else SystemBarStyle.light(transparent, transparent),
     )
+    applyImmersiveNavigationBarWindow(window)
+}
+
+/**
+ * Makes a Compose [androidx.compose.ui.window.Dialog] or Material3 [androidx.compose.material3.ModalBottomSheet]
+ * window use a transparent navigation bar with icon contrast matching [darkNavigationBar].
+ */
+@Composable
+internal fun ImmersiveDialogWindow(darkNavigationBar: Boolean = LocalHongguoPalette.current.isDark) {
+    val view = LocalView.current
+    if (view.isInEditMode) return
+    SideEffect {
+        val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        }
+        applyImmersiveNavigationBarWindow(window)
+        WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !darkNavigationBar
+    }
 }
 
 /**

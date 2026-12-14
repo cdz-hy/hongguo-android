@@ -269,6 +269,7 @@ internal fun SeriesReviewsOverlay(
                 onDismissRequest = onDismiss, containerColor = Canvas, contentColor = Ink,
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             ) {
+                ImmersiveDialogWindow()
                 content(Modifier.fillMaxWidth().height(sheetHeight).navigationBarsPadding()
                     .padding(horizontal = 20.dp).testTag("detail_reviews_sheet"))
             }

@@ -106,7 +106,7 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
             WarmTwoPane(
                 left = {
                     Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 14.dp + LocalNavClearance.current),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         if (state.suggestions.isNotEmpty() && !state.searching) {
@@ -130,7 +130,7 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
                     LazyColumn(
                         modifier = Modifier.fillMaxSize().testTag("search_results"),
                         state = list,
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp).plusNavClearance(),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         if (state.searching || state.searchedQuery.isNotEmpty()) {
@@ -144,7 +144,7 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f).testTag("search_results"),
                 state = list,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp).plusNavClearance(),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 if (state.suggestions.isNotEmpty() && !state.searching) {

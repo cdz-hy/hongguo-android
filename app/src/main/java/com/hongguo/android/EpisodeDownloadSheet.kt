@@ -127,6 +127,7 @@ internal fun DownloadSheetHost(
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = Canvas) {
+        ImmersiveDialogWindow()
         val ready = loaded
         when {
             ready != null -> EpisodeDownloadPicker(card, ready, currentEpisodeIndex, state, downloads, onDismiss)

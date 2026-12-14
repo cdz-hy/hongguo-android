@@ -1329,6 +1329,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     // Portrait keeps bottom sheets; full screen uses the side panels above.
     if (showEpisodes && !landscape) {
         ModalBottomSheet(onDismissRequest = { showEpisodes = false }, containerColor = PlayerPanelColor, contentColor = Color.White) {
+            ImmersiveDialogWindow(darkNavigationBar = true)
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
                 EpisodeChooser(detail, selected, maxGridHeight = (LocalConfiguration.current.screenHeightDp * .52f).dp, downloadedEpisodeIds = downloadedEpisodeIds) { index ->
                     showEpisodes = false
@@ -1343,6 +1344,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         ModalBottomSheet(onDismissRequest = { showDanmaku = false }, containerColor = PlayerPanelColor,
             contentColor = Color.White, scrimColor = Color.Transparent,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            ImmersiveDialogWindow(darkNavigationBar = true)
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
                 DanmakuSettingsPanel(state.danmaku, model::setDanmaku)
                 Spacer(Modifier.height(12.dp))
@@ -1358,6 +1360,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             scrimColor = if (moreSubview == PlayerMoreSubview.DANMAKU) Color.Transparent else Color.Black.copy(alpha = 0.48f),
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
+            ImmersiveDialogWindow(darkNavigationBar = true)
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding()) {
                 PlayerMoreContent(
                     state = state,
@@ -1820,6 +1823,7 @@ private fun applyPlayerSystemBars(
 private fun ComponentActivity.applyPlayerBarStyle() {
     val transparent = android.graphics.Color.TRANSPARENT
     enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(transparent), navigationBarStyle = SystemBarStyle.dark(transparent))
+    applyImmersiveNavigationBarWindow(window)
 }
 
 /** While locked, tapping the video or pressing Back reveals the one control that can unlock it. */

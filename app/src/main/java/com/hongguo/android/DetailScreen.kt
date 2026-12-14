@@ -185,7 +185,7 @@ private fun CinemaDetailContent(
                     .fillMaxSize()
                     .then(if (wide) Modifier else Modifier.testTag(rootTag)),
                 state = infoList,
-                contentPadding = PaddingValues(bottom = 36.dp),
+                contentPadding = PaddingValues(bottom = 36.dp).plusNavClearance(),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 // 1. C1 Hero: Full-bleed blurred ambient backdrop + Centered uncut 3:4 framed poster
@@ -442,7 +442,7 @@ private fun CinemaDetailContent(
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxHeight(),
                 state = wideEpisodeList,
-                contentPadding = PaddingValues(top = statusTop + 10.dp, bottom = 24.dp),
+                contentPadding = PaddingValues(top = statusTop + 10.dp, bottom = 24.dp).plusNavClearance(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 detailLoadState(state, model)
@@ -772,10 +772,10 @@ private fun DetailPosterLightbox(url: String, title: String, wide: Boolean, onDi
             onDismissRequest = onDismiss,
             properties = DialogProperties(
                 usePlatformDefaultWidth = false,
-                // 横屏让遮罩铺到状态栏区域；竖屏保持原来的窗口内边距。
-                decorFitsSystemWindows = !wide,
+                decorFitsSystemWindows = false,
             ),
         ) {
+            ImmersiveDialogWindow(darkNavigationBar = true)
             if (wide) {
                 // 横屏：不透明原图铺满、0.36 透黑底和状态栏压图一致，点任意位置关闭。
                 val view = LocalView.current

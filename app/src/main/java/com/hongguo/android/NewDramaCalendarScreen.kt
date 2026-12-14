@@ -334,7 +334,7 @@ internal fun NewDramaCalendarScreen(
                 columns = GridCells.Fixed(columns),
                 state = gridState,
                 modifier = Modifier.fillMaxWidth().weight(1f).testTag("calendar_grid"),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp).plusNavClearance(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -570,7 +570,7 @@ internal fun UpcomingScheduleList(
 
     LazyColumn(
         modifier = modifier.fillMaxWidth().testTag("calendar_upcoming_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp).plusNavClearance(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         account.reservationsError?.let { err ->

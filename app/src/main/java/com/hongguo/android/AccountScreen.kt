@@ -471,6 +471,7 @@ internal fun AccountScreen(
             LazyColumn(
                 state = identityList,
                 modifier = Modifier.weight(1f).fillMaxHeight().testTag("account_wide_identity"),
+                contentPadding = PaddingValues(bottom = 24.dp).plusNavClearance(),
             ) {
                 identityItems()
             }
@@ -479,7 +480,7 @@ internal fun AccountScreen(
         LazyColumn(
             state = if (wide) rightList else portraitList,
             modifier = Modifier.weight(1f).fillMaxHeight().testTag("account_screen"),
-            contentPadding = PaddingValues(top = if (wide) statusTop else 0.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(top = if (wide) statusTop else 0.dp, bottom = 28.dp).plusNavClearance(),
         ) {
             if (!wide) identityItems()
             contentItems()

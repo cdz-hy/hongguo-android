@@ -133,6 +133,7 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
             decorFitsSystemWindows = false,
         ),
     ) {
+        ImmersiveDialogWindow()
         Box(
             modifier = Modifier
                 .fillMaxSize()
