@@ -99,6 +99,12 @@ class DownloadService : Service() {
         }
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        // Android 15+ 对 dataSync 前台服务时长有限制，超时前暂停队列避免崩溃。
+        DownloadServiceBridge.dispatchPauseAll()
+        stopSelfSafely()
+    }
+
     private fun stopSelfSafely() {
         if (running === this) running = null
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -125,13 +131,15 @@ class DownloadService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val builder = Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification_logo)
+            .setColor(0xFFE8463F.toInt())
             .setContentTitle(status.title)
             .setContentText(status.subtitle)
             .setContentIntent(contentPending)
             .setOngoing(status.activeCount > 0)
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setCategory(Notification.CATEGORY_PROGRESS)
 
         if (status.progressPercent in 0..100) {
             builder.setProgress(100, status.progressPercent, false)

@@ -165,7 +165,8 @@ class BackgroundPlaybackService : Service() {
             this, 0, launchIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val builder = Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification_logo)
+            .setColor(0xFFE8463F.toInt())
             .setContentTitle(title)
             .setContentText(subtitle)
             .setContentIntent(contentPending)
