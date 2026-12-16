@@ -48,6 +48,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -70,7 +71,11 @@ import kotlin.math.roundToInt
  * inconsistently on Android 15+/ColorOS AIDL audio HALs).
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-internal fun createVideoPlayer(context: Context, loadControl: DefaultLoadControl): ExoPlayer {
+internal fun createVideoPlayer(
+    context: Context,
+    loadControl: DefaultLoadControl,
+    audioTrackProvider: DefaultAudioSink.AudioTrackProvider = DefaultAudioSink.AudioTrackProvider.DEFAULT,
+): ExoPlayer {
     val app = context.applicationContext
     // Keep Media3's PCM conversion and Sonic speed control. Each sink owns its gain history,
     // including when the same player moves from a preview to the episode screen.
@@ -79,11 +84,13 @@ internal fun createVideoPlayer(context: Context, loadControl: DefaultLoadControl
             context: Context,
             enableFloatOutput: Boolean,
             enableAudioTrackPlaybackParams: Boolean,
-        ): DefaultAudioSink = DefaultAudioSink.Builder(context)
-            .setEnableFloatOutput(enableFloatOutput)
-            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-            .setAudioProcessors(arrayOf(PlaybackLoudnessProcessor()))
-            .build()
+        ): AudioSink = episodeAudioSink(
+            DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(PlaybackLoudnessProcessor())),
+            audioTrackProvider,
+        )
     }.setEnableDecoderFallback(true)
     val audioAttributes = AudioAttributes.Builder()
         .setUsage(C.USAGE_MEDIA)

@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -138,6 +139,7 @@ private data class LandscapeEncodedTrack(val format: MediaFormat, val samples: L
 
 internal fun writeDownloadFixtureMp4(
     file: File, rotation: Int = 0, videoFrames: Int = 12, width: Int = 128, height: Int = 96,
+    toneHz: Int = 0,
 ) {
     val video = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
         setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
@@ -161,9 +163,12 @@ internal fun writeDownloadFixtureMp4(
         setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
         setInteger(MediaFormat.KEY_BIT_RATE, 32_000)
     }
-    val silence = ByteArray(1_024 * 2)
-    val audioTrack = encodeLandscapeFixture(audio, frames = videoFrames * 3, inputSize = silence.size, intervalUs = 32_000) { codec, index ->
-        requireNotNull(codec.getInputBuffer(index)).put(silence)
+    val pcm = ByteBuffer.allocate(1_024 * 2).order(ByteOrder.LITTLE_ENDIAN)
+    if (toneHz > 0) repeat(1_024) { sample ->
+        pcm.putShort((3_000 * kotlin.math.sin(2 * Math.PI * sample * toneHz / 32_000)).toInt().toShort())
+    }
+    val audioTrack = encodeLandscapeFixture(audio, frames = videoFrames * 3, inputSize = pcm.capacity(), intervalUs = 32_000) { codec, index ->
+        requireNotNull(codec.getInputBuffer(index)).put(pcm.array())
     }
 
     val muxer = MediaMuxer(file.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
