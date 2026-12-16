@@ -103,6 +103,11 @@ internal fun <T : Any> PlaybackOptionPicker(
 ) {
     BackHandler(onBack = onDismiss)
     Box(Modifier.fillMaxSize().testTag("${tag}_scrim").pointerInput(onDismiss) { detectTapGestures { onDismiss() } })
+    val safeHorizontal = WindowInsets.displayCutout.union(WindowInsets.navigationBars)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val insetLeft = safeHorizontal.getLeft(density, layoutDirection)
+    val insetRight = safeHorizontal.getRight(density, layoutDirection)
     Column(Modifier
         .layout { measurable, constraints ->
             val gap = 6.dp.roundToPx()
@@ -112,8 +117,9 @@ internal fun <T : Any> PlaybackOptionPicker(
             val maxHeight = maxOf(above, below).coerceIn(0, (constraints.maxHeight - edge * 2).coerceAtLeast(0))
             val list = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0, maxHeight = maxHeight))
             layout(constraints.maxWidth, constraints.maxHeight) {
-                val x = (anchor.center.x - origin.x - list.width / 2f).roundToInt()
-                    .coerceIn(0, (constraints.maxWidth - list.width).coerceAtLeast(0))
+                val minX = edge + insetLeft
+                val maxX = (constraints.maxWidth - list.width - edge - insetRight).coerceAtLeast(minX)
+                val x = (anchor.center.x - origin.x - list.width / 2f).roundToInt().coerceIn(minX, maxX)
                 val y = if (above >= list.height) ((anchor.top - origin.y).roundToInt() - gap - list.height).coerceAtLeast(edge)
                     else ((anchor.bottom - origin.y).roundToInt() + gap).coerceAtMost((constraints.maxHeight - list.height - edge).coerceAtLeast(0))
                 list.place(x, y)

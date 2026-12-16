@@ -130,7 +130,7 @@ class LandscapeEpisodePagerTest {
 private data class LandscapeEncodedSample(val bytes: ByteArray, val timeUs: Long, val flags: Int)
 private data class LandscapeEncodedTrack(val format: MediaFormat, val samples: List<LandscapeEncodedSample>)
 
-private fun writeDownloadFixtureMp4(file: File, rotation: Int = 0, videoFrames: Int = 12) {
+internal fun writeDownloadFixtureMp4(file: File, rotation: Int = 0, videoFrames: Int = 12) {
     val width = 128
     val height = 96
     val video = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {

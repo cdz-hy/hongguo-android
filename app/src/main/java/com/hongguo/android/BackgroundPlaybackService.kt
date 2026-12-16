@@ -21,6 +21,8 @@ import android.os.Looper
 /** Lightweight callback bridge between the background media notification / MediaSession and the active player screen. */
 internal object BackgroundPlaybackBridge {
     interface Listener {
+        fun onPlay() = onTogglePlay()
+        fun onPause() = onTogglePlay()
         fun onTogglePlay()
         fun onNextEpisode()
         fun onPreviousEpisode()
@@ -34,6 +36,8 @@ internal object BackgroundPlaybackBridge {
         listener = next
     }
 
+    fun dispatchPlay() { mainHandler.post { listener?.onPlay() } }
+    fun dispatchPause() { mainHandler.post { listener?.onPause() } }
     fun dispatchTogglePlay() { mainHandler.post { listener?.onTogglePlay() } }
     fun dispatchNext() { mainHandler.post { listener?.onNextEpisode() } }
     fun dispatchPrevious() { mainHandler.post { listener?.onPreviousEpisode() } }
@@ -53,8 +57,8 @@ class BackgroundPlaybackService : Service() {
         ensureChannel()
         mediaSession = MediaSession(this, "HongguoBackgroundPlayback").apply {
             setCallback(object : MediaSession.Callback() {
-                override fun onPlay() = BackgroundPlaybackBridge.dispatchTogglePlay()
-                override fun onPause() = BackgroundPlaybackBridge.dispatchTogglePlay()
+                override fun onPlay() = BackgroundPlaybackBridge.dispatchPlay()
+                override fun onPause() = BackgroundPlaybackBridge.dispatchPause()
                 override fun onSkipToNext() = BackgroundPlaybackBridge.dispatchNext()
                 override fun onSkipToPrevious() = BackgroundPlaybackBridge.dispatchPrevious()
                 override fun onStop() = BackgroundPlaybackBridge.dispatchStop()

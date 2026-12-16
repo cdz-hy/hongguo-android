@@ -105,8 +105,12 @@ private val DrawerAccent = Color(0xFFF3AD97)
 private val DrawerControl = Color.White.copy(alpha = .075f)
 private val DrawerDivider = Color.White.copy(alpha = .09f)
 
-internal fun episodeCommentsDrawerHeight(availableHeight: Dp): Dp =
-    minOf(maxOf(availableHeight * .62f, 220.dp), maxOf(availableHeight - 40.dp, 0.dp))
+internal fun episodeCommentsDrawerHeight(availableHeight: Dp): Dp = when {
+    availableHeight <= 0.dp -> 0.dp
+    // In landscape with IME open, let the drawer claim the remaining space so the composer stays visible.
+    availableHeight < 220.dp -> availableHeight
+    else -> minOf(maxOf(availableHeight * .62f, 220.dp), maxOf(availableHeight - 40.dp, 0.dp))
+}
 
 @Composable
 internal fun EpisodeCommentsDrawer(
@@ -117,6 +121,7 @@ internal fun EpisodeCommentsDrawer(
     onLogin: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onSendingChange: (Boolean) -> Unit = {},
     loadPage: suspend (String?) -> EpisodeCommentPage,
     sendComment: suspend (String) -> EpisodeComment?,
 ) {
@@ -131,6 +136,8 @@ internal fun EpisodeCommentsDrawer(
     val length = trimmed.codePointCount(0, trimmed.length)
     val canSend = accountKey != null && !sending && length in 1..EpisodeCommentProtocol.MAX_TEXT_LENGTH
 
+    LaunchedEffect(sending) { onSendingChange(sending) }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { onSendingChange(false) } }
     BackHandler(enabled = sending) { /* Keep the pending result visible. */ }
     val readVersion = thread.readVersion
     LaunchedEffect(thread, readVersion) { thread.load(readVersion, loadPage) }

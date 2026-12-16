@@ -22,31 +22,30 @@ internal class DanmakuLoader(
 ) {
     private val comments = ArrayList<Danmaku>()
     private val seen = HashSet<String>()
+    private val fetchedRanges = ArrayList<LongRange>()
     private val loading = AtomicBoolean(false)
-    private var frontier = 0L
-    private var exhausted = false
+    private var gaveUp = false
     private var failures = 0
     private var retryAfter = 0L
+
+    private fun nextUnfetchedStartLocked(positionMs: Long): Long? {
+        if (gaveUp || clock() < retryAfter) return null
+        val targetEnd = positionMs.coerceAtLeast(0L) + leadMs
+        var cursor = (positionMs.coerceAtLeast(0L) / DanmakuRepository.WINDOW_MS) * DanmakuRepository.WINDOW_MS
+        while (cursor < durationMs && cursor <= targetEnd) {
+            val covering = fetchedRanges.firstOrNull { cursor in it }
+            if (covering == null) return cursor
+            cursor = covering.last + 1L
+        }
+        return null
+    }
 
     /** Fetch windows until buffered past [positionMs] + lead. No-op while another load runs. */
     fun loadUpTo(positionMs: Long) {
         if (durationMs <= 0 || !loading.compareAndSet(false, true)) return
         try {
             while (true) {
-                val start = synchronized(this) {
-                    when {
-                        exhausted || clock() < retryAfter -> return
-                        frontier >= durationMs -> { exhausted = true; return }
-                        positionMs > frontier -> {
-                            // A forward seek skips windows that will never be watched.
-                            frontier = positionMs / DanmakuRepository.WINDOW_MS * DanmakuRepository.WINDOW_MS
-                            if (frontier > positionMs + leadMs) return
-                            frontier
-                        }
-                        frontier > positionMs + leadMs -> return
-                        else -> frontier
-                    }
-                }
+                val start = synchronized(this) { nextUnfetchedStartLocked(positionMs) } ?: return
                 val window = try {
                     repository.window(seriesId, vid, durationMs, start)
                 } catch (failed: Exception) {
@@ -56,23 +55,29 @@ internal class DanmakuLoader(
                         // risk control and a retry a second later usually goes through. Ten consecutive
                         // failures mean something is really wrong, so stop instead of hammering the API.
                         retryAfter = clock() + backoffMs(failures)
-                        if (failures >= MAX_FAILURES) exhausted = true
+                        if (failures >= MAX_FAILURES) gaveUp = true
                     }
                     onFailure(failed)
                     return
                 }
                 synchronized(this) {
                     failures = 0
+                    var needsSort = false
                     for (comment in window.comments) {
                         val key = if (comment.id.isNotEmpty()) "id:${comment.id}" else "anonymous:${comment.offsetMs}:${comment.text}"
-                        if (seen.add(key)) comments.add(comment)
+                        if (seen.add(key)) {
+                            if (comments.isNotEmpty() && comment.offsetMs < comments.last().offsetMs) {
+                                needsSort = true
+                            }
+                            comments.add(comment)
+                        }
                     }
-                    // Windows normally arrive in order; a forward seek can interleave offsets.
-                    if (comments.size > 1 && comments[comments.size - 2].offsetMs > comments[comments.size - 1].offsetMs) {
+                    // Windows normally arrive in order; backward seeks can interleave offsets.
+                    if (needsSort) {
                         comments.sortBy { it.offsetMs }
                     }
-                    frontier = if (window.nextStartMs > start) window.nextStartMs else start + DanmakuRepository.WINDOW_MS
-                    if (frontier >= durationMs) exhausted = true
+                    val nextStart = if (window.nextStartMs > start) window.nextStartMs else start + DanmakuRepository.WINDOW_MS
+                    fetchedRanges.add(start until nextStart)
                 }
             }
         } finally {
