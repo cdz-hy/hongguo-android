@@ -193,8 +193,15 @@ class UpdateInstaller(context: Context) {
     private fun validateArchive(file: File, update: AppUpdate) {
         validateUpdateVersion(update)
         val installed = installedPackage()
-        val archive = app.packageManager.getPackageArchiveInfo(file.absolutePath, signatureFlags())
+        var archive = app.packageManager.getPackageArchiveInfo(file.absolutePath, signatureFlags())
             ?: throw UpdateInstallException("更新包不是有效的 Android 安装包，请重新下载")
+        // Work around AOSP PackageParser bug on Android 9-12 where GET_SIGNING_CERTIFICATES alone returns null signingInfo.
+        if (Build.VERSION.SDK_INT >= 28 && archive.signingInfo == null) {
+            app.packageManager.getPackageArchiveInfo(
+                file.absolutePath,
+                PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES,
+            )?.let { archive = it }
+        }
         val archiveCode = versionCode(archive)
         if (archive.packageName != app.packageName || archive.versionName != update.versionName ||
             archiveCode <= versionCode(installed) || (update.versionCode != null && archiveCode != update.versionCode)
@@ -221,8 +228,8 @@ class UpdateInstaller(context: Context) {
 
     @Suppress("DEPRECATION")
     private fun signerDigests(info: PackageInfo): Set<String> {
-        val signatures = if (Build.VERSION.SDK_INT >= 28) {
-            val signing = info.signingInfo ?: return emptySet()
+        val signatures = if (Build.VERSION.SDK_INT >= 28 && info.signingInfo != null) {
+            val signing = info.signingInfo!!
             if (signing.hasMultipleSigners()) signing.apkContentsSigners.toList()
             else listOfNotNull(signing.signingCertificateHistory?.lastOrNull())
         } else info.signatures?.toList().orEmpty()

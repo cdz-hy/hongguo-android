@@ -15,15 +15,23 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,14 +45,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
@@ -120,7 +127,6 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
     }
     if (!state.visible || deferred) return
 
-    var showErrorDetails by rememberSaveable(state.error) { mutableStateOf(false) }
     val update = state.update
     val screenHeight = LocalConfiguration.current.screenHeightDp
     val bodyMaxHeight = (screenHeight * 0.48f).coerceIn(140f, 380f).dp
@@ -148,10 +154,13 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                 .semantics { testTagsAsResourceId = true },
             contentAlignment = Alignment.BottomCenter,
         ) {
+            val safeHorizontal = WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal)
             Surface(
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                 color = CardSurface,
                 modifier = Modifier
+                    .windowInsetsPadding(safeHorizontal)
+                    .widthIn(max = 560.dp)
                     .fillMaxWidth()
                     .heightIn(max = (screenHeight * 0.88f).dp)
                     .clickable(
@@ -161,9 +170,11 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                     )
                     .testTag("update_dialog"),
             ) {
+                val compactHeight = screenHeight < 480
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(if (compactHeight) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                         .navigationBarsPadding()
                         .padding(horizontal = 20.dp)
                         .padding(top = 10.dp, bottom = 20.dp),
@@ -195,6 +206,9 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                     color = Ink,
                                     fontSize = 21.sp,
                                     fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
                                 if (update != null) {
                                     Surface(shape = CircleShape, color = if (state.updateIsBeta) StatusBlueSoft else SoftOrange) {
@@ -242,21 +256,26 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                             value = if (update != null && update.sizeBytes > 0) updateSize(update.sizeBytes) else "—",
                             modifier = Modifier.weight(1f),
                         )
+                        val verifiedReady = state.downloadedFile != null && state.error == null
                         UpdateMetaPill(
                             label = "校验",
-                            value = if (state.downloadedFile != null) "通过 ✓" else "SHA-256",
-                            valueColor = if (state.downloadedFile != null) StatusOk else Ink,
+                            value = if (verifiedReady) "通过 ✓" else "SHA-256",
+                            valueColor = if (verifiedReady) StatusOk else Ink,
                             modifier = Modifier.weight(1f),
                         )
                     }
 
                     // Scrollable body: checking / changelog / status / permission / error
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .heightIn(max = bodyMaxHeight)
-                            .verticalScroll(rememberScrollState()),
+                        modifier = if (compactHeight) {
+                            Modifier.fillMaxWidth()
+                        } else {
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .heightIn(max = bodyMaxHeight)
+                                .verticalScroll(rememberScrollState())
+                        },
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         if (state.checking) {
@@ -407,28 +426,12 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                             fontWeight = FontWeight.SemiBold,
                                         )
                                     }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        Text(
-                                            text = if (showErrorDetails) "收起详情" else "查看详情",
-                                            color = StatusWarn,
-                                            fontSize = 12.sp,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .clickable { showErrorDetails = !showErrorDetails }
-                                                .padding(horizontal = 4.dp, vertical = 4.dp),
-                                        )
-                                    }
-                                    if (showErrorDetails) {
-                                        Text(
-                                            text = state.error,
-                                            color = StatusWarn.copy(alpha = 0.88f),
-                                            fontSize = 12.sp,
-                                            lineHeight = 18.sp,
-                                        )
-                                    }
+                                    Text(
+                                        text = state.error,
+                                        color = StatusWarn.copy(alpha = 0.88f),
+                                        fontSize = 12.sp,
+                                        lineHeight = 18.sp,
+                                    )
                                 }
                             }
                         }
@@ -470,13 +473,48 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                                 val done = (update.sizeBytes * rawProgress).toLong()
                                                 " · ${updateSize(done)}/${updateSize(update.sizeBytes)}"
                                             } else ""
-                                            Text(
-                                                text = "下载中 $pct%$sizeNote",
-                                                color = if (rawProgress > 0.45f) OnOrange else AccentInk,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                            )
+                                            val label = "下载中 $pct%$sizeNote"
+                                            // Dual-clipped full-pill overlays align the color split exactly with the fill bar edge.
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .drawWithContent {
+                                                        clipRect(left = size.width * animatedProgress) {
+                                                            this@drawWithContent.drawContent()
+                                                        }
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    color = AccentInk,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .drawWithContent {
+                                                        clipRect(right = size.width * animatedProgress) {
+                                                            this@drawWithContent.drawContent()
+                                                        }
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    color = OnOrange,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                                )
+                                            }
                                         } else {
                                             LinearProgressIndicator(
                                                 modifier = Modifier.fillMaxSize(),
@@ -539,10 +577,11 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                 )
                             }
 
-                            state.downloadedFile != null -> {
+                            state.downloadedFile != null && state.error == null -> {
+                                val installBg = if (LocalHongguoPalette.current.isDark) Color(0xFF1E8E5A) else StatusOk
                                 UpdatePrimaryPillButton(
                                     label = "校验通过 · 立即安装",
-                                    containerColor = StatusOk,
+                                    containerColor = installBg,
                                     contentColor = Color.White,
                                     tag = "update_install",
                                     leadingIcon = AppIcons.VerifiedUser,

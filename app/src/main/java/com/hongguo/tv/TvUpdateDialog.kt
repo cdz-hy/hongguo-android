@@ -207,7 +207,7 @@ internal fun TvUpdateDialog(state: UpdateUiState, model: UpdateViewModel, activi
                             )
                             TvButton("关闭", model::dismiss)
                         }
-                        state.downloadedFile != null -> {
+                        state.downloadedFile != null && state.error == null -> {
                             TvButton(
                                 "校验通过 · 立即安装",
                                 { model.openInstaller(activity) },

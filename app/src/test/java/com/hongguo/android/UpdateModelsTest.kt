@@ -201,4 +201,64 @@ class UpdateModelsTest {
         assertTrue(withCode.isNewerThan("9.9.9", installedVersionCode = 58L))
         assertFalse(withCode.isNewerThan("0.0.1", installedVersionCode = 59L))
     }
+
+    @Test fun parsesGitHubAtomFeedAndExpandedAssetsWithNativeSha256() {
+        val atom = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <updated>2026-12-14T08:00:00Z</updated>
+                <link rel="alternate" type="text/html" href="https://github.com/$repository/releases/tag/v0.10.2-beta.1"/>
+                <title>v0.10.2-beta.1</title>
+                <content type="html">&lt;h3&gt;新增&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;测试 &amp;amp; 校验&lt;/li&gt;&lt;/ul&gt;</content>
+              </entry>
+              <entry>
+                <updated>2026-12-13T06:20:21Z</updated>
+                <link rel="alternate" type="text/html" href="https://github.com/$repository/releases/tag/v0.10.1"/>
+                <title>v0.10.1</title>
+                <content type="html">&lt;h3&gt;修复&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;正式版修复&lt;/li&gt;&lt;/ul&gt;</content>
+              </entry>
+              <entry>
+                <updated>2026-12-14T09:00:00Z</updated>
+                <link rel="alternate" type="text/html" href="https://github.com/other/repo/releases/tag/v9.9.9"/>
+                <title>v9.9.9</title>
+              </entry>
+            </feed>
+        """.trimIndent()
+        val stubs = GitHubReleaseWebCodec.parseAtom(atom, repository)
+        assertEquals(listOf("v0.10.2-beta.1", "v0.10.1"), stubs.map { it.tagName })
+        assertTrue(stubs[0].isBeta)
+        assertFalse(stubs[1].isBeta)
+        assertEquals("### 新增\n- 测试 & 校验", stubs[0].notes)
+        assertEquals("### 修复\n- 正式版修复", stubs[1].notes)
+
+        val expandedHtml = """
+            <ul>
+              <li>
+                <a href="/$repository/releases/download/v0.10.1/hongguo-lite-v0.10.1-source.zip">source</a>
+                <span>sha256:${"1".repeat(64)}</span>
+              </li>
+              <li>
+                <a href="/$repository/releases/download/v0.10.1/hongguo-lite-v0.10.1-debug.apk">debug</a>
+                <span>sha256:${"2".repeat(64)}</span>
+              </li>
+              <li>
+                <a href="/$repository/releases/download/v0.10.1/hongguo-lite-v0.10.1.apk">release</a>
+                <span class="Truncate-text">sha256:$hash</span>
+              </li>
+              <li>
+                <a href="/other/repo/releases/download/v0.10.1/evil.apk">evil</a>
+                <span>sha256:${"3".repeat(64)}</span>
+              </li>
+            </ul>
+        """.trimIndent()
+        val asset = requireNotNull(GitHubReleaseWebCodec.parseExpandedAssets(expandedHtml, repository, "v0.10.1", "0.10.1"))
+        assertEquals("hongguo-lite-v0.10.1.apk", asset.name)
+        assertEquals("https://github.com/$repository/releases/download/v0.10.1/hongguo-lite-v0.10.1.apk", asset.url)
+        assertEquals(hash.lowercase(), asset.sha256)
+
+        // An APK item without GitHub's native sha256 digest must be rejected.
+        val missingDigestHtml = """<ul><li><a href="/$repository/releases/download/v0.10.1/hongguo-lite-v0.10.1.apk">a</a></li></ul>"""
+        assertNull(GitHubReleaseWebCodec.parseExpandedAssets(missingDigestHtml, repository, "v0.10.1", "0.10.1"))
+    }
 }

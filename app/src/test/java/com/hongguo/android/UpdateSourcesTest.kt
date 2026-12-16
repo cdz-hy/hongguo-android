@@ -13,6 +13,20 @@ class UpdateSourcesTest {
             UpdateSources.releasesApiUri("cdz-hy/hongguo-android"),
         )
         assertEquals(
+            URI("https://github.com/cdz-hy/hongguo-android/releases.atom"),
+            UpdateSources.releasesAtomUri("cdz-hy/hongguo-android"),
+        )
+        assertEquals(
+            URI("https://github.com/cdz-hy/hongguo-android/releases/expanded_assets/v0.10.0"),
+            UpdateSources.expandedAssetsUri("cdz-hy/hongguo-android", "v0.10.0"),
+        )
+        try {
+            UpdateSources.expandedAssetsUri("cdz-hy/hongguo-android", "../evil")
+            fail("Invalid tag must fail")
+        } catch (expected: IllegalArgumentException) {
+            assertEquals("UPDATE_TAG_INVALID", expected.message)
+        }
+        assertEquals(
             URI(apk),
             UpdateSources.checkedReleaseApkUri(apk, expectedRepository = "cdz-hy/hongguo-android", expectedTag = "v0.10.0"),
         )

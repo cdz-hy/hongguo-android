@@ -13,6 +13,17 @@ object UpdateSources {
         return URI("https://api.github.com/repos/$valid/releases?per_page=10")
     }
 
+    internal fun releasesAtomUri(repository: String): URI {
+        val valid = GitHubReleaseCodec.validatedRepository(repository)
+        return URI("https://github.com/$valid/releases.atom")
+    }
+
+    internal fun expandedAssetsUri(repository: String, tag: String): URI {
+        val validRepo = GitHubReleaseCodec.validatedRepository(repository)
+        val validTag = GitHubReleaseCodec.validatedTag(tag)
+        return URI("https://github.com/$validRepo/releases/expanded_assets/$validTag")
+    }
+
     fun checkedReleaseUri(raw: String): URI = canonicalReleaseAssetUri(raw, expectedRepository = null, expectedTag = null, requireApk = false)
 
     fun checkedReleaseApkUri(raw: String, expectedRepository: String? = null, expectedTag: String? = null): URI =

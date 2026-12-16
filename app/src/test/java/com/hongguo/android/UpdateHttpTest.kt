@@ -209,4 +209,88 @@ class UpdateHttpTest {
             assertTrue(connection.closed)
         }
     }
+
+    @Test fun fallsBackToGitHubWebEndpointsOnApiRateLimitAndReusesWebEtag() = runBlocking {
+        val atomUrl = "https://github.com/$repository/releases.atom"
+        val betaExpandedUrl = "https://github.com/$repository/releases/expanded_assets/v0.10.2-beta.1"
+        val stableExpandedUrl = "https://github.com/$repository/releases/expanded_assets/v0.10.1"
+        val betaApkUrl = "https://github.com/$repository/releases/download/v0.10.2-beta.1/hongguo-lite-v0.10.2-beta.1.apk"
+        val stableApkUrl = "https://github.com/$repository/releases/download/v0.10.1/hongguo-lite-v0.10.1.apk"
+        val betaCdnUrl = "https://release-assets.githubusercontent.com/asset/beta?sig=1"
+        val stableCdnUrl = "https://release-assets.githubusercontent.com/asset/stable?sig=2"
+        val betaHash = "b".repeat(64)
+        val stableHash = "c".repeat(64)
+        val atomXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <updated>2026-12-14T09:00:00Z</updated>
+                <link rel="alternate" type="text/html" href="https://github.com/$repository/releases/tag/v0.10.2-beta.1"/>
+                <content type="html">&lt;h3&gt;新增&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;Beta 新特性&lt;/li&gt;&lt;/ul&gt;</content>
+              </entry>
+              <entry>
+                <updated>2026-12-13T08:00:00Z</updated>
+                <link rel="alternate" type="text/html" href="https://github.com/$repository/releases/tag/v0.10.1"/>
+                <content type="html">&lt;h3&gt;修复&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;正式版修复&lt;/li&gt;&lt;/ul&gt;</content>
+              </entry>
+            </feed>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val betaHtml = """<ul><li><a href="/$repository/releases/download/v0.10.2-beta.1/hongguo-lite-v0.10.2-beta.1.apk">apk</a><span>sha256:$betaHash</span></li></ul>""".toByteArray(Charsets.UTF_8)
+        val stableHtml = """<ul><li><a href="/$repository/releases/download/v0.10.1/hongguo-lite-v0.10.1.apk">apk</a><span>sha256:$stableHash</span></li></ul>""".toByteArray(Charsets.UTF_8)
+
+        val seen = mutableListOf<String>()
+        val repo = UpdateRepository { uri ->
+            val u = uri.toString()
+            seen += u
+            when (u) {
+                releaseListUrl -> FakeHttps(u, 403, headers = mapOf("X-RateLimit-Remaining" to "0"))
+                atomUrl -> FakeHttps(u, 200, atomXml, headers = mapOf("ETag" to "W/\"atom-1\""))
+                betaExpandedUrl -> FakeHttps(u, 200, betaHtml)
+                stableExpandedUrl -> FakeHttps(u, 200, stableHtml)
+                betaApkUrl -> FakeHttps(u, 302, headers = mapOf("Location" to betaCdnUrl))
+                stableApkUrl -> FakeHttps(u, 302, headers = mapOf("Location" to stableCdnUrl))
+                betaCdnUrl -> FakeHttps(u, 200, declaredLength = 4_567_890L)
+                // Verify Range fallback when HEAD returns 405 Method Not Allowed.
+                stableCdnUrl -> object : HttpsURLConnection(uri.toURL()) {
+                    override fun connect() = Unit
+                    override fun disconnect() = Unit
+                    override fun usingProxy() = false
+                    override fun getResponseCode(): Int = if (requestMethod == "HEAD") 405 else 206
+                    override fun getHeaderField(name: String?): String? =
+                        if (name.equals("Content-Range", true)) "bytes 0-0/3567356" else null
+                    override fun getContentLengthLong(): Long = 1L
+                    override fun getInputStream() = ByteArrayInputStream(byteArrayOf(0))
+                    override fun getCipherSuite() = "TLS_FAKE_FOR_TEST"
+                    override fun getLocalCertificates(): Array<Certificate>? = null
+                    override fun getServerCertificates(): Array<Certificate> = emptyArray()
+                }
+                else -> error("Unexpected URL: $u")
+            }
+        }
+
+        val outcome = repo.checkReleases(repository)
+        assertFalse(outcome.fromCache)
+        assertEquals("web:W/\"atom-1\"", outcome.etag)
+        assertEquals("0.10.1", outcome.catalog.stable?.versionName)
+        assertEquals(stableHash, outcome.catalog.stable?.sha256)
+        assertEquals(3_567_356L, outcome.catalog.stable?.sizeBytes)
+        assertEquals("### 修复\n- 正式版修复", outcome.catalog.stable?.notes)
+        assertEquals("0.10.2-beta.1", outcome.catalog.latestIncludingBeta?.versionName)
+        assertEquals(betaHash, outcome.catalog.latestIncludingBeta?.sha256)
+        assertEquals(4_567_890L, outcome.catalog.latestIncludingBeta?.sizeBytes)
+        assertTrue(seen.first() == releaseListUrl && atomUrl in seen)
+
+        // Repeat check with cached web ETag goes straight to releases.atom (no 403 API call) and reuses cache on 304.
+        val repeatSeen = mutableListOf<String>()
+        val atom304 = FakeHttps(atomUrl, 304, headers = mapOf("ETag" to "W/\"atom-1\""))
+        val cachedOutcome = UpdateRepository { uri ->
+            repeatSeen += uri.toString()
+            atom304
+        }.checkReleases(repository, cachedEtag = outcome.etag, cachedCatalog = outcome.catalog)
+        assertEquals(listOf(atomUrl), repeatSeen)
+        assertTrue(cachedOutcome.fromCache)
+        assertEquals(outcome.catalog, cachedOutcome.catalog)
+        assertEquals("web:W/\"atom-1\"", cachedOutcome.etag)
+        assertEquals("W/\"atom-1\"", atom304.getRequestProperty("If-None-Match"))
+    }
 }

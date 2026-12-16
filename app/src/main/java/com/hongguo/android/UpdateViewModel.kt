@@ -310,6 +310,12 @@ class UpdateViewModel internal constructor(
             minimizeToBackground()
             return
         }
+        if (state.value.checking) {
+            // Keep the in-flight check running silently so "后台继续检查" matches its label.
+            checkWasRequestedManually = false
+            mutableState.update { it.copy(visible = false) }
+            return
+        }
         if (installJob?.isActive == true) return
         ++checkVersion
         delayedAutoCheckJob?.cancel()
@@ -488,7 +494,16 @@ class UpdateViewModel internal constructor(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                mutableState.update { it.copy(visible = true, status = "暂时无法安装更新", error = updateFailure(error)) }
+                val invalidApk = error is UpdateInstallException || !file.isFile
+                mutableState.update {
+                    it.copy(
+                        visible = true,
+                        downloadedFile = if (invalidApk) null else it.downloadedFile,
+                        downloadProgress = if (invalidApk) null else it.downloadProgress,
+                        status = "暂时无法安装更新",
+                        error = updateFailure(error),
+                    )
+                }
             }
         }
     }
