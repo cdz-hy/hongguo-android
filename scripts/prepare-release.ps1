@@ -3,7 +3,10 @@
     [string]$OutputDirectory = 'dist',
     [string]$Repository = 'cdz-hy/hongguo-android',
     [switch]$SkipSigningPin,
-    [switch]$AllowDirty
+    [switch]$AllowDirty,
+    [switch]$LegacyManifest,
+    [string]$Notes = '',
+    [string]$NotesFile = ''
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot -Parent
@@ -71,6 +74,32 @@ try {
     Copy-Item -LiteralPath $apkPath -Destination $destApk -Force
     $sha256 = (Get-FileHash -LiteralPath $destApk -Algorithm SHA256).Hash.ToLowerInvariant()
     $sizeBytes = (Get-Item -LiteralPath $destApk).Length
+    if ($LegacyManifest) {
+        $noteText = $Notes
+        if ($NotesFile) {
+            $resolvedNotes = (Resolve-Path -LiteralPath $NotesFile).Path
+            $noteText = (Get-Content -LiteralPath $resolvedNotes -Raw -Encoding UTF8).Trim()
+        }
+        if ([string]::IsNullOrWhiteSpace($noteText)) {
+            throw 'Pass -Notes or -NotesFile when using -LegacyManifest.'
+        }
+        $manifest = [ordered]@{
+            schemaVersion = 1
+            applicationId = 'com.hongguo.android'
+            versionCode   = $code
+            versionName   = $version
+            apkUrl        = "https://github.com/$Repository/releases/download/v$version/$apkName"
+            sha256        = $sha256
+            sizeBytes     = $sizeBytes
+            minSdk        = $minimum
+            notes         = $noteText
+            publishedAt   = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+        }
+        $utf8 = New-Object System.Text.UTF8Encoding($false)
+        $manifestPath = Join-Path $output 'update.json'
+        [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 4) + "`n", $utf8)
+        Write-Output "Legacy update manifest ready: $manifestPath"
+    }
     [pscustomobject]@{
         tag         = "v$version"
         apk         = $destApk
@@ -81,5 +110,9 @@ try {
         sha256      = $sha256
     }
     Write-Output "Release APK ready: $destApk"
-    Write-Output "Upload ONLY '$apkName' to GitHub Release tag 'v$version' on https://github.com/$Repository/releases"
+    if ($LegacyManifest) {
+        Write-Output "Upload '$apkName' and 'update.json' (for 0.10.0 legacy clients) to GitHub Release tag 'v$version' on https://github.com/$Repository/releases"
+    } else {
+        Write-Output "Upload ONLY '$apkName' to GitHub Release tag 'v$version' on https://github.com/$Repository/releases"
+    }
 } finally { Pop-Location }
