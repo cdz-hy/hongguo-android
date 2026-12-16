@@ -2,6 +2,8 @@ package com.hongguo.android
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +27,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,8 +54,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hongguo.account.AccountSessionStatus
+import com.hongguo.account.AccountState
 import com.hongguo.account.AccountViewModel
+import com.hongguo.account.protocol.RelatedWork
+import com.hongguo.account.protocol.ReservationOrigin
 import com.hongguo.account.protocol.UpcomingRankEntry
+import com.hongguo.account.protocol.dramaCalendarId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -180,19 +187,26 @@ internal fun UpcomingCalendarContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .selectableGroup(),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            UpcomingBoardTab("官方预约榜", selected = !showMine, tag = "calendar_official_upcoming") { showMine = false }
-            val myCount = account.reservations.size
-            UpcomingBoardTab(
-                label = if (signedIn && myCount > 0) "我的预约 ($myCount)" else "我的预约",
-                selected = showMine,
-                tag = "calendar_my_upcoming",
-            ) { showMine = true }
-            Spacer(Modifier.weight(1f))
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState())
+                    .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                UpcomingBoardTab("官方预约榜", selected = !showMine, tag = "calendar_official_upcoming") { showMine = false }
+                val myCount = account.reservations.size
+                UpcomingBoardTab(
+                    label = if (signedIn && myCount > 0) "我的预约 ($myCount)" else "我的预约",
+                    selected = showMine,
+                    tag = "calendar_my_upcoming",
+                ) { showMine = true }
+            }
             if (!showMine) {
                 IconButton(
                     onClick = { load(1) },
@@ -207,7 +221,14 @@ internal fun UpcomingCalendarContent(
                     enabled = !account.busy,
                     modifier = Modifier.testTag("calendar_sync_reservations"),
                 ) {
-                    Text(if (account.busy) "同步中…" else "同步预约", color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (account.busy) "同步中…" else "同步预约",
+                        color = AccentInk,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
         }
@@ -226,7 +247,7 @@ internal fun UpcomingCalendarContent(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxWidth().weight(1f).testTag("calendar_official_upcoming_list"),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp).plusNavClearance(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 itemsIndexed(board.entries, key = { _, entry -> entry.series.id }) { index, entry ->
@@ -234,9 +255,7 @@ internal fun UpcomingCalendarContent(
                         entry = entry,
                         showConnector = index < board.entries.lastIndex,
                         reservationAction = {
-                            if (signedIn) account.reservationCard(entry.series.id)?.let {
-                                CancelReservationButton(it, account, accountModel)
-                            }
+                            if (signedIn) CalendarReservationAction(entry, account, accountModel)
                         },
                     )
                 }
@@ -258,6 +277,67 @@ internal fun UpcomingCalendarContent(
     }
 }
 
+private val NonLiveActionTag = Regex("动漫|动画|漫画|漫剧|AI|合集", RegexOption.IGNORE_CASE)
+
+/** The first tag on the mixed ranking is the format. Genre tags alone cannot identify a live-action drama. */
+internal fun UpcomingRankEntry.isLiveActionReservation(): Boolean =
+    series.tags.substringBefore('·').trim() == "真人剧" && !NonLiveActionTag.containsMatchIn(series.tags) &&
+        dramaCalendarId(series.id) != null
+
+@Composable
+private fun CalendarReservationAction(entry: UpcomingRankEntry, account: AccountState, accountModel: AccountViewModel) {
+    val series = entry.series
+    val liveAction = entry.isLiveActionReservation()
+    val card = account.reservationCard(series.id)
+    if (card != null) {
+        val itemId = account.reservationItemIds[card.id] ?: card.id.removePrefix("reservation:")
+        val origin = if (liveAction && itemId == series.id && card.id !in account.reservationOnlineIds) {
+            ReservationOrigin.DRAMA_CALENDAR
+        } else ReservationOrigin.DEFAULT
+        CancelReservationButton(card, account, accountModel, origin)
+        return
+    }
+    if (!liveAction) return
+
+    val owner = accountModel.ownerKey
+    val busy = series.id in account.reservationBusyIds
+    val enabled = owner != null && !account.busy && !busy
+    var confirming by remember(series.id, owner, enabled) { mutableStateOf(false) }
+    TextButton(
+        onClick = { confirming = true },
+        enabled = enabled,
+        modifier = Modifier.testTag("calendar_reserve_${series.id}"),
+    ) { Text(if (busy) "处理中…" else "预约", color = if (enabled) AccentInk else Muted, fontSize = 12.sp) }
+
+    if (confirming) {
+        val work = RelatedWork(
+            series = series,
+            season = "",
+            upcoming = true,
+            releaseText = entry.expectedPublishText,
+            reservationOrigin = ReservationOrigin.DRAMA_CALENDAR,
+        )
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text("预约这部作品？") },
+            text = {
+                val release = work.releaseText.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()
+                Text("将在红果账号中预约《${series.title}》$release，上线后可在账号的预约列表查看。")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirming = false
+                        accountModel.reserve(work, expectedOwner = owner)
+                    },
+                    modifier = Modifier.testTag("calendar_reserve_confirm"),
+                ) { Text("预约", color = AccentInk) }
+            },
+            dismissButton = { TextButton(onClick = { confirming = false }) { Text("取消", color = Muted) } },
+        )
+    }
+}
+
 @Composable
 private fun UpcomingBoardTab(label: String, selected: Boolean, tag: String, onSelect: () -> Unit) {
     Surface(
@@ -274,6 +354,8 @@ private fun UpcomingBoardTab(label: String, selected: Boolean, tag: String, onSe
             color = if (selected) AccentText else Muted,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
         )
     }
@@ -346,7 +428,7 @@ private fun OfficialUpcomingRow(
                                 .background(editorialRankMedalColor(entry.rank))
                                 .padding(horizontal = 5.dp, vertical = 1.dp),
                         ) {
-                            Text("TOP${entry.rank}", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Black)
+                            Text("TOP${entry.rank}", color = editorialRankMedalOnColor(), fontSize = 9.sp, fontWeight = FontWeight.Black)
                         }
                     }
                 }

@@ -1,6 +1,19 @@
 package com.hongguo.android
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,7 +21,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,7 +33,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -34,7 +49,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,8 +61,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -63,25 +87,36 @@ import com.hongguo.download.DownloadUiState
 import com.hongguo.download.DownloadViewModel
 import com.hongguo.download.EpisodeDownloadRecord
 
+private val DownloadMotionEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
 /** Stand-alone 离线缓存 page opened from 我的 / 存储设置 / the download notification. */
 @Composable
 internal fun DownloadManagerScreen(model: HongguoViewModel, downloads: DownloadViewModel, onBack: () -> Unit) {
     val navClearance = LocalNavClearance.current
     Column(Modifier.fillMaxSize().testTag("downloads_screen").padding(horizontal = 16.dp)) {
         PageHeader("离线缓存", "返回", "downloads_back", onBack)
-        OfflineCacheContent(model, downloads, Modifier.weight(1f), bottomPadding = 16.dp + navClearance)
+        OfflineCacheContent(
+            model = model,
+            downloads = downloads,
+            modifier = Modifier.weight(1f),
+            bottomPadding = 16.dp + navClearance,
+            isActiveTab = true,
+            onSelectingChange = {},
+        )
     }
 }
 
-/** The same manager embedded as the third 缓存 tab of 片单. */
+/** The same manager embedded as the 缓存 tab of 片单. */
 @Composable
 internal fun OfflineCacheTabContent(
     model: HongguoViewModel,
     downloads: DownloadViewModel,
     modifier: Modifier = Modifier,
     bottomPadding: Dp = 0.dp,
+    isActiveTab: Boolean = true,
+    onSelectingChange: (Boolean) -> Unit = {},
 ) {
-    OfflineCacheContent(model, downloads, modifier, bottomPadding)
+    OfflineCacheContent(model, downloads, modifier, bottomPadding, isActiveTab, onSelectingChange)
 }
 
 @Composable
@@ -90,52 +125,122 @@ private fun OfflineCacheContent(
     downloads: DownloadViewModel,
     modifier: Modifier,
     bottomPadding: Dp,
+    isActiveTab: Boolean,
+    onSelectingChange: (Boolean) -> Unit,
 ) {
     val state by downloads.state.collectAsStateWithLifecycle()
     // Open directly on 已缓存 when nothing is currently queued so cached dramas are shown immediately.
-    var userPickedTab by remember { mutableStateOf(false) }
-    var tab by remember { mutableIntStateOf(if (state.queueTasks.isEmpty() && state.dramas.isNotEmpty()) 1 else 0) }
+    var userPickedTab by rememberSaveable { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableIntStateOf(if (state.queueTasks.isEmpty() && state.dramas.isNotEmpty()) 1 else 0) }
     LaunchedEffect(state.queueTasks.isEmpty(), state.dramas.isNotEmpty()) {
         if (!userPickedTab && state.queueTasks.isEmpty() && state.dramas.isNotEmpty()) {
             tab = 1
         }
     }
-    var openedSeries by remember { mutableStateOf<String?>(null) }
+    var openedSeries by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { downloads.reconcileMissingFiles() }
     val group = state.dramas.firstOrNull { it.drama.card.id == openedSeries }
-    BackHandler(enabled = group != null) { openedSeries = null }
+    // Keep the last opened drama alive briefly so exiting DramaOfflineEpisodes animates out cleanly.
+    var lastOpenedGroup by remember { mutableStateOf<CachedDramaGroup?>(null) }
+    SideEffect {
+        if (group != null) lastOpenedGroup = group
+    }
+    val pageActive = LocalPageActive.current && isActiveTab
+    BackHandler(enabled = pageActive && group != null) { openedSeries = null }
     // A drama that lost its last episode disappears from the list; leave its detail view too.
     LaunchedEffect(state.dramas, openedSeries) {
         if (openedSeries != null && group == null) openedSeries = null
     }
 
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (group != null) {
-            DramaOfflineEpisodes(group, state, model, downloads, bottomPadding) { openedSeries = null }
-            return@Column
-        }
-        StorageSummaryCard(state, onSettings = model::openDownloadSettings)
-        val hasWifiWaiting = state.queueTasks.any { it.status == DownloadTaskStatus.WAITING_WIFI }
-        if (hasWifiWaiting) {
-            WifiWaitingBanner(onAllowCellular = downloads::allowCellularOnceAndResume)
-        }
-        Surface(
-            shape = CircleShape, color = Cream,
-            modifier = Modifier.fillMaxWidth().clip(CircleShape),
-        ) {
-            Row(Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                ManagerTab("正在缓存 (${state.queueTasks.size})", tab == 0, "downloads_tab_queue", Modifier.weight(1f)) {
-                    userPickedTab = true
-                    tab = 0
+    AnimatedContent(
+        targetState = group?.drama?.card?.id,
+        modifier = modifier.fillMaxWidth(),
+        transitionSpec = {
+            if (targetState != null && initialState == null) {
+                (slideInHorizontally(tween(240, easing = DownloadMotionEase)) { it / 3 } + fadeIn(tween(200)))
+                    .togetherWith(slideOutHorizontally(tween(220, easing = DownloadMotionEase)) { -it / 6 } + fadeOut(tween(150)))
+            } else if (targetState == null && initialState != null) {
+                (slideInHorizontally(tween(220, easing = DownloadMotionEase)) { -it / 6 } + fadeIn(tween(180)))
+                    .togetherWith(slideOutHorizontally(tween(220, easing = DownloadMotionEase)) { it / 3 } + fadeOut(tween(150)))
+            } else {
+                fadeIn(tween(180)).togetherWith(fadeOut(tween(140)))
+            }
+        },
+        label = "offline_cache_drill",
+    ) { seriesId ->
+        val activeGroup = if (seriesId != null) {
+            state.dramas.firstOrNull { it.drama.card.id == seriesId } ?: lastOpenedGroup?.takeIf { it.drama.card.id == seriesId }
+        } else null
+        if (activeGroup != null) {
+            DramaOfflineEpisodes(
+                group = activeGroup,
+                state = state,
+                model = model,
+                downloads = downloads,
+                bottomPadding = bottomPadding,
+                pageActive = pageActive,
+                onSelectingChange = onSelectingChange,
+                onBack = { openedSeries = null },
+            )
+        } else {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                StorageSummaryCard(state, onSettings = model::openDownloadSettings)
+                val hasWifiWaiting = state.queueTasks.any { it.status == DownloadTaskStatus.WAITING_WIFI }
+                AnimatedVisibility(
+                    visible = hasWifiWaiting,
+                    enter = fadeIn(tween(180)) + expandVertically(tween(220, easing = DownloadMotionEase)),
+                    exit = fadeOut(tween(140)) + shrinkVertically(tween(180, easing = DownloadMotionEase)),
+                ) {
+                    WifiWaitingBanner(onAllowCellular = downloads::allowCellularOnceAndResume)
                 }
-                ManagerTab("已缓存 (${state.completedSeriesCount} 部)", tab == 1, "downloads_tab_done", Modifier.weight(1f)) {
-                    userPickedTab = true
-                    tab = 1
+                val tabIndicator = rememberTabIndicator()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CircleShape)
+                        .background(Cream)
+                        .padding(3.dp)
+                        .slidingPill(tabIndicator, tab, CardSurface, corner = 18.dp)
+                        .selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    ManagerTab(
+                        label = "正在缓存 (${state.queueTasks.size})",
+                        selected = tab == 0,
+                        tag = "downloads_tab_queue",
+                        modifier = Modifier.weight(1f).tabAnchor(tabIndicator, 0),
+                    ) {
+                        userPickedTab = true
+                        tab = 0
+                    }
+                    ManagerTab(
+                        label = "已缓存 (${state.completedSeriesCount} 部)",
+                        selected = tab == 1,
+                        tag = "downloads_tab_done",
+                        modifier = Modifier.weight(1f).tabAnchor(tabIndicator, 1),
+                    ) {
+                        userPickedTab = true
+                        tab = 1
+                    }
+                }
+                AnimatedContent(
+                    targetState = tab,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    transitionSpec = {
+                        val forward = targetState > initialState
+                        val enter = slideInHorizontally(tween(200, easing = DownloadMotionEase)) { if (forward) it / 8 else -it / 8 } +
+                            fadeIn(tween(180))
+                        val exit = slideOutHorizontally(tween(160, easing = DownloadMotionEase)) { if (forward) -it / 8 else it / 8 } +
+                            fadeOut(tween(130))
+                        enter.togetherWith(exit)
+                    },
+                    label = "offline_cache_tab",
+                ) { currentTab ->
+                    if (currentTab == 0) QueueList(state, downloads, bottomPadding)
+                    else CachedList(state, bottomPadding) { openedSeries = it }
                 }
             }
         }
-        if (tab == 0) QueueList(state, downloads, bottomPadding)
-        else CachedList(state, bottomPadding) { openedSeries = it }
     }
 }
 
@@ -213,9 +318,18 @@ private fun StorageSummaryCard(state: DownloadUiState, onSettings: () -> Unit) {
                 SummaryStat("进行中", "${state.activeCount + state.queuedCount}")
                 SummaryStat("剧集", "${state.completedSeriesCount} 部")
             }
-            if (state.activeCount + state.queuedCount > 0) {
+            AnimatedVisibility(
+                visible = state.activeCount + state.queuedCount > 0,
+                enter = fadeIn(tween(180)) + expandVertically(tween(200)),
+                exit = fadeOut(tween(140)) + shrinkVertically(tween(180)),
+            ) {
+                val animatedOverall by animateFloatAsState(
+                    targetValue = state.overallProgress.coerceIn(0f, 1f),
+                    animationSpec = tween(220),
+                    label = "downloads_overall_progress",
+                )
                 LinearProgressIndicator(
-                    progress = { state.overallProgress },
+                    progress = { animatedOverall },
                     color = Orange,
                     trackColor = Cream,
                     gapSize = 0.dp,
@@ -252,15 +366,21 @@ private fun ManagerTab(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    Surface(
-        shape = CircleShape, color = if (selected) CardSurface else Color.Transparent,
-        modifier = modifier.clip(CircleShape).testTag(tag).clickable(onClick = onClick),
+    val labelColor by animatedTabColor(selected, Ink, Muted)
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .testTag(tag),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
-            label, color = if (selected) Ink else Muted, fontSize = 13.sp,
+            label, color = labelColor, fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(vertical = 8.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
         )
     }
 }
@@ -284,7 +404,7 @@ private fun EmptyHint(icon: ImageVector, title: String, subtitle: String) {
 }
 
 @Composable
-private fun ColumnScope.QueueList(state: DownloadUiState, downloads: DownloadViewModel, bottomPadding: Dp) {
+private fun QueueList(state: DownloadUiState, downloads: DownloadViewModel, bottomPadding: Dp) {
     var confirmClear by remember { mutableStateOf(false) }
     if (state.queueTasks.isEmpty()) {
         EmptyHint(AppIcons.Download, "没有正在缓存的剧集", "在剧集详情页或播放页「更多设置」中可选择集数缓存")
@@ -293,7 +413,7 @@ private fun ColumnScope.QueueList(state: DownloadUiState, downloads: DownloadVie
     val hasRunning = state.queueTasks.any { it.status.isQueuedOrActive }
     val hasPaused = state.queueTasks.any { it.status == DownloadTaskStatus.PAUSED || it.status == DownloadTaskStatus.WAITING_WIFI }
     val failedCount = state.queueTasks.count { it.status == DownloadTaskStatus.FAILED || it.status == DownloadTaskStatus.INSUFFICIENT_SPACE }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             val speed = if (state.totalSpeedBytesPerSec > 0) " · ${CacheStorage.formatBytes(state.totalSpeedBytesPerSec)}/s" else ""
             Text(
@@ -331,13 +451,15 @@ private fun ColumnScope.QueueList(state: DownloadUiState, downloads: DownloadVie
                 }
             }
         }
-    }
-    LazyColumn(
-        modifier = Modifier.weight(1f).fillMaxWidth(),
-        contentPadding = PaddingValues(bottom = bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        items(state.queueTasks, key = { it.key }) { task -> QueueRow(task, downloads) }
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(bottom = bottomPadding),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(state.queueTasks, key = { it.key }) { task ->
+                QueueRow(task, downloads, Modifier.animateItem())
+            }
+        }
     }
     if (confirmClear) AlertDialog(
         onDismissRequest = { confirmClear = false },
@@ -349,17 +471,26 @@ private fun ColumnScope.QueueList(state: DownloadUiState, downloads: DownloadVie
 }
 
 @Composable
-private fun QueueRow(task: EpisodeDownloadRecord, downloads: DownloadViewModel) {
+private fun QueueRow(task: EpisodeDownloadRecord, downloads: DownloadViewModel, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(16.dp)
     val running = task.status.isQueuedOrActive
     val failed = task.status == DownloadTaskStatus.FAILED || task.status == DownloadTaskStatus.INSUFFICIENT_SPACE
-    val progressColor = when {
-        failed -> DangerRed
-        task.status == DownloadTaskStatus.RESOLVING -> StatusBlue
-        running -> Orange
-        else -> Muted.copy(alpha = 0.55f)
-    }
-    Surface(color = CardSurface, shape = shape, modifier = Modifier.fillMaxWidth().border(1.dp, Line, shape)) {
+    val progressColor by animateColorAsState(
+        targetValue = when {
+            failed -> DangerRed
+            task.status == DownloadTaskStatus.RESOLVING -> StatusBlue
+            running -> Orange
+            else -> Muted.copy(alpha = 0.55f)
+        },
+        animationSpec = tween(180),
+        label = "queue_progress_color",
+    )
+    val animatedProgress by animateFloatAsState(
+        targetValue = task.progressFraction.coerceIn(0f, 1f),
+        animationSpec = tween(220),
+        label = "queue_progress",
+    )
+    Surface(color = CardSurface, shape = shape, modifier = modifier.fillMaxWidth().border(1.dp, Line, shape)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -403,7 +534,7 @@ private fun QueueRow(task: EpisodeDownloadRecord, downloads: DownloadViewModel) 
                 SmallAction("取消") { downloads.cancelAndRemoveTask(task.seriesId, task.episodeId) }
             }
             LinearProgressIndicator(
-                progress = { task.progressFraction },
+                progress = { animatedProgress },
                 color = progressColor,
                 trackColor = Cream,
                 gapSize = 0.dp,
@@ -448,7 +579,7 @@ private fun DangerAction(label: String, enabled: Boolean = true, onClick: () -> 
 }
 
 @Composable
-private fun ColumnScope.CachedList(
+private fun CachedList(
     state: DownloadUiState,
     bottomPadding: Dp,
     onOpen: (String) -> Unit,
@@ -458,7 +589,7 @@ private fun ColumnScope.CachedList(
         return
     }
     LazyColumn(
-        modifier = Modifier.weight(1f).fillMaxWidth(),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -466,6 +597,7 @@ private fun ColumnScope.CachedList(
             val seriesId = group.drama.card.id
             val totalEpisodes = maxOf(group.drama.card.episodeCount, group.drama.detail.episodes.size, group.completedEpisodes.size)
             val completionRatio = if (totalEpisodes > 0) (group.completedEpisodes.size.toFloat() / totalEpisodes).coerceIn(0f, 1f) else 0f
+            val animatedRatio by animateFloatAsState(completionRatio, tween(240), label = "cached_ratio_$seriesId")
             val seriesQueue = state.queueTasks.filter { it.seriesId == seriesId }
             val seriesActive = seriesQueue.count { it.status.isQueuedOrActive }
             val seriesFailed = seriesQueue.count { it.status == DownloadTaskStatus.FAILED || it.status == DownloadTaskStatus.INSUFFICIENT_SPACE }
@@ -482,6 +614,7 @@ private fun ColumnScope.CachedList(
                 shape = shape,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .animateItem()
                     .border(1.dp, Line, shape)
                     .clip(shape)
                     .clickable(role = Role.Button) { onOpen(seriesId) },
@@ -516,7 +649,7 @@ private fun ColumnScope.CachedList(
                             overflow = TextOverflow.Ellipsis,
                         )
                         LinearProgressIndicator(
-                            progress = { completionRatio },
+                            progress = { animatedRatio },
                             color = if (seriesActive > 0) Orange else StatusOk.copy(alpha = 0.85f),
                             trackColor = Cream,
                             gapSize = 0.dp,
@@ -545,24 +678,40 @@ private fun ColumnScope.CachedList(
 }
 
 @Composable
-private fun ColumnScope.DramaOfflineEpisodes(
+private fun DramaOfflineEpisodes(
     group: CachedDramaGroup,
     state: DownloadUiState,
     model: HongguoViewModel,
     downloads: DownloadViewModel,
     bottomPadding: Dp,
+    pageActive: Boolean,
+    onSelectingChange: (Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     val card = group.drama.card
     val detail = group.drama.detail
-    var selecting by remember { mutableStateOf(false) }
+    var selecting by rememberSaveable(card.id) { mutableStateOf(false) }
     var gridView by rememberSaveable { mutableStateOf(false) }
-    var picked by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var picked by remember(card.id) { mutableStateOf<Set<String>>(emptySet()) }
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmDeleteSeries by remember { mutableStateOf(false) }
     var showAdd by remember { mutableStateOf(false) }
 
     val episodes = remember(group.completedEpisodes) { group.completedEpisodes.sortedBy { it.episodeIndex } }
+    val episodeIds = remember(episodes) { episodes.mapTo(HashSet()) { it.episodeId } }
+    // Drop any IDs whose files were deleted externally so multi-select counts stay accurate.
+    LaunchedEffect(episodeIds) {
+        val pruned = picked.filterTo(LinkedHashSet()) { it in episodeIds }
+        if (pruned.size != picked.size) picked = pruned
+    }
+    LaunchedEffect(selecting) { onSelectingChange(selecting) }
+    DisposableEffect(Unit) { onDispose { onSelectingChange(false) } }
+    // Exit multi-select mode first on system Back before leaving the drama's episode list.
+    BackHandler(enabled = pageActive && selecting && !confirmDelete && !confirmDeleteSeries) {
+        selecting = false
+        picked = emptySet()
+    }
+
     val totalEpisodes = maxOf(card.episodeCount, detail.episodes.size, episodes.size)
     val seriesQueue = remember(state.queueTasks, card.id) { state.queueTasks.filter { it.seriesId == card.id } }
     val seriesActive = seriesQueue.count { it.status.isQueuedOrActive }
@@ -578,168 +727,197 @@ private fun ColumnScope.DramaOfflineEpisodes(
         picked = if (episodeId in picked) picked - episodeId else picked + episodeId
     }
 
-    // Top bar
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        SmallAction("返回", onBack)
-        Text(
-            card.title,
-            color = Ink,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        SmallAction(if (selecting) "退出多选" else "多选") {
-            selecting = !selecting
-            picked = emptySet()
-        }
-    }
-
-    LazyColumn(
-        modifier = Modifier.weight(1f).fillMaxWidth(),
-        contentPadding = PaddingValues(top = 2.dp, bottom = if (selecting) 12.dp else bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        // Hero summary card
-        item(key = "series_hero") {
-            SeriesDetailHeroCard(
-                card = card,
-                cachedCount = episodes.size,
-                totalEpisodes = totalEpisodes,
-                totalBytes = group.totalBytes,
-                firstEpisodeIndex = episodes.firstOrNull()?.episodeIndex,
-                activeCount = seriesActive,
-                pausedCount = seriesPaused,
-                failedCount = seriesFailed,
-                onPlayFirst = { episodes.firstOrNull()?.let(::playRecord) },
-                onDownloadMore = { showAdd = true },
-                onPauseSeries = { downloads.pauseSeries(card.id) },
-                onResumeSeries = { downloads.resumeSeries(card.id) },
-                onRetryFailed = { downloads.retryFailed(card.id) },
-                onDeleteSeries = { confirmDeleteSeries = true },
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Top bar
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallAction("返回", onBack)
+            Text(
+                card.title,
+                color = Ink,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-        }
-
-        // Section header + list / grid switcher
-        item(key = "section_header") {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("已缓存剧集", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        "${episodes.size} 集 · ${CacheStorage.formatBytes(group.totalBytes)}",
-                        color = Muted,
-                        fontSize = 12.sp,
-                    )
-                }
-                Row(
-                    modifier = Modifier.clip(CircleShape).background(Cream).padding(2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ViewModePill(
-                        icon = AppIcons.FormatListBulleted,
-                        selected = !gridView,
-                        contentDescription = "列表视图",
-                        onClick = { gridView = false },
-                    )
-                    ViewModePill(
-                        icon = AppIcons.Grid,
-                        selected = gridView,
-                        contentDescription = "网格视图",
-                        onClick = { gridView = true },
-                    )
-                }
+            SmallAction(if (selecting) "退出多选" else "多选") {
+                selecting = !selecting
+                picked = emptySet()
             }
         }
 
-        if (gridView) {
-            val rows = episodes.chunked(4)
-            items(rows, key = { "grid_${it.first().episodeId}" }) { rowItems ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    rowItems.forEach { record ->
-                        val on = record.episodeId in picked
-                        EpisodeGridTile(
-                            record = record,
-                            selecting = selecting,
-                            checked = on,
-                            modifier = Modifier.weight(1f),
-                            onClick = { if (selecting) togglePicked(record.episodeId) else playRecord(record) },
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(top = 2.dp, bottom = if (selecting) 12.dp else bottomPadding),
+        ) {
+            // Hero summary card
+            item(key = "series_hero") {
+                Box(Modifier.padding(bottom = 12.dp)) {
+                    SeriesDetailHeroCard(
+                        card = card,
+                        cachedCount = episodes.size,
+                        totalEpisodes = totalEpisodes,
+                        totalBytes = group.totalBytes,
+                        firstEpisodeIndex = episodes.firstOrNull()?.episodeIndex,
+                        activeCount = seriesActive,
+                        pausedCount = seriesPaused,
+                        failedCount = seriesFailed,
+                        onPlayFirst = { episodes.firstOrNull()?.let(::playRecord) },
+                        onDownloadMore = { showAdd = true },
+                        onPauseSeries = { downloads.pauseSeries(card.id) },
+                        onResumeSeries = { downloads.resumeSeries(card.id) },
+                        onRetryFailed = { downloads.retryFailed(card.id) },
+                        onDeleteSeries = { confirmDeleteSeries = true },
+                    )
+                }
+            }
+
+            // Section header + list / grid switcher
+            item(key = "section_header") {
+                val modeIndicator = rememberTabIndicator()
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("已缓存剧集", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "${episodes.size} 集 · ${CacheStorage.formatBytes(group.totalBytes)}",
+                            color = Muted,
+                            fontSize = 12.sp,
                         )
                     }
-                    repeat(4 - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Cream)
+                            .padding(2.dp)
+                            .slidingPill(modeIndicator, gridView, CardSurface, corner = 14.dp)
+                            .selectableGroup(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ViewModePill(
+                            icon = AppIcons.FormatListBulleted,
+                            selected = !gridView,
+                            contentDescription = "列表视图",
+                            modifier = Modifier.tabAnchor(modeIndicator, false),
+                            onClick = { gridView = false },
+                        )
+                        ViewModePill(
+                            icon = AppIcons.Grid,
+                            selected = gridView,
+                            contentDescription = "网格视图",
+                            modifier = Modifier.tabAnchor(modeIndicator, true),
+                            onClick = { gridView = true },
+                        )
+                    }
                 }
             }
-        } else {
-            item(key = "episode_list_card") {
-                val shape = RoundedCornerShape(18.dp)
-                Surface(
-                    shape = shape,
-                    color = CardSurface,
-                    modifier = Modifier.fillMaxWidth().border(1.dp, Line, shape),
-                ) {
-                    Column(Modifier.fillMaxWidth()) {
-                        episodes.forEachIndexed { idx, record ->
+
+            if (gridView) {
+                val rows = episodes.chunked(4)
+                itemsIndexed(rows, key = { _, r -> "grid_${r.first().episodeId}" }) { rowIdx, rowItems ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem()
+                            .padding(bottom = if (rowIdx < rows.lastIndex) 8.dp else 0.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        rowItems.forEach { record ->
                             val on = record.episodeId in picked
-                            EpisodeListRow(
+                            EpisodeGridTile(
                                 record = record,
                                 selecting = selecting,
                                 checked = on,
+                                modifier = Modifier.weight(1f),
                                 onClick = { if (selecting) togglePicked(record.episodeId) else playRecord(record) },
                             )
-                            if (idx < episodes.lastIndex) {
-                                HorizontalDivider(
-                                    color = Line.copy(alpha = 0.55f),
-                                    modifier = Modifier.padding(start = 54.dp, end = 14.dp),
-                                )
-                            }
+                        }
+                        repeat(4 - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            } else {
+                // Virtualized grouped card so 300+ episode dramas stay fluid without eager Column layout.
+                itemsIndexed(episodes, key = { _, r -> "list_${r.episodeId}" }) { idx, record ->
+                    val on = record.episodeId in picked
+                    val isFirst = idx == 0
+                    val isLast = idx == episodes.lastIndex
+                    val itemShape = when {
+                        isFirst && isLast -> RoundedCornerShape(18.dp)
+                        isFirst -> RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+                        isLast -> RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)
+                        else -> RectangleShape
+                    }
+                    val borderColor = Line
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem()
+                            .clip(itemShape)
+                            .background(CardSurface, itemShape)
+                            .groupedCardBorder(isFirst, isLast, borderColor, 18.dp),
+                    ) {
+                        EpisodeListRow(
+                            record = record,
+                            selecting = selecting,
+                            checked = on,
+                            onClick = { if (selecting) togglePicked(record.episodeId) else playRecord(record) },
+                        )
+                        if (!isLast) {
+                            HorizontalDivider(
+                                color = Line.copy(alpha = 0.55f),
+                                modifier = Modifier.padding(start = 54.dp, end = 14.dp),
+                            )
                         }
                     }
                 }
             }
         }
-    }
 
-    if (selecting) {
-        val allPicked = episodes.isNotEmpty() && picked.size >= episodes.size
-        Surface(
-            color = CardSurface,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = bottomPadding)
-                .border(1.dp, Line, RoundedCornerShape(16.dp)),
+        AnimatedVisibility(
+            visible = selecting,
+            enter = fadeIn(tween(180)) + expandVertically(tween(220, easing = DownloadMotionEase)),
+            exit = fadeOut(tween(140)) + shrinkVertically(tween(180, easing = DownloadMotionEase)),
         ) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+            val allPicked = episodes.isNotEmpty() && picked.size >= episodes.size
+            Surface(
+                color = CardSurface,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = bottomPadding)
+                    .border(1.dp, Line, RoundedCornerShape(16.dp)),
             ) {
-                SmallAction(if (allPicked) "取消全选" else "全选") {
-                    picked = if (allPicked) emptySet() else episodes.mapTo(LinkedHashSet()) { it.episodeId }
-                }
-                Button(
-                    enabled = picked.isNotEmpty(),
-                    onClick = { confirmDelete = true },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = DangerRedFill,
-                        contentColor = Color.White,
-                        disabledContainerColor = Cream,
-                        disabledContentColor = Muted,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Icon(AppIcons.Delete, null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        if (picked.isEmpty()) "删除所选" else "删除所选 (${picked.size} 集)",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    SmallAction(if (allPicked) "取消全选" else "全选") {
+                        picked = if (allPicked) emptySet() else episodes.mapTo(LinkedHashSet()) { it.episodeId }
+                    }
+                    Button(
+                        enabled = picked.isNotEmpty(),
+                        onClick = { confirmDelete = true },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DangerRedFill,
+                            contentColor = Color.White,
+                            disabledContainerColor = Cream,
+                            disabledContentColor = Muted,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        Icon(AppIcons.Delete, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            if (picked.isEmpty()) "删除所选" else "删除所选 (${picked.size} 集)",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
         }
@@ -843,8 +1021,9 @@ private fun SeriesDetailHeroCard(
                         fontSize = 12.sp,
                         maxLines = 1,
                     )
+                    val animatedRatio by animateFloatAsState(ratio, tween(240), label = "series_hero_ratio")
                     LinearProgressIndicator(
-                        progress = { ratio },
+                        progress = { animatedRatio },
                         color = if (activeCount > 0) Orange else StatusOk,
                         trackColor = Line.copy(alpha = 0.7f),
                         gapSize = 0.dp,
@@ -938,16 +1117,66 @@ private fun SeriesQueueChip(label: String, icon: ImageVector, tint: Color, onCli
 }
 
 @Composable
-private fun ViewModePill(icon: ImageVector, selected: Boolean, contentDescription: String, onClick: () -> Unit) {
+private fun ViewModePill(
+    icon: ImageVector,
+    selected: Boolean,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val tint by animatedTabColor(selected, AccentInk, Muted)
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(28.dp)
             .clip(CircleShape)
-            .background(if (selected) CardSurface else Color.Transparent)
-            .clickable(role = Role.Button, onClickLabel = contentDescription, onClick = onClick),
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = if (selected) AccentInk else Muted, modifier = Modifier.size(15.dp))
+        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(15.dp))
+    }
+}
+
+/** Draws a continuous 1.dp grouped-card perimeter across lazy list items without double horizontal seams. */
+private fun Modifier.groupedCardBorder(
+    isFirst: Boolean,
+    isLast: Boolean,
+    color: Color,
+    corner: Dp,
+): Modifier = drawWithContent {
+    drawContent()
+    val stroke = 1.dp.toPx()
+    val half = stroke / 2f
+    val r = corner.toPx()
+    when {
+        isFirst && isLast -> drawRoundRect(
+            color = color,
+            topLeft = Offset(half, half),
+            size = Size(size.width - stroke, size.height - stroke),
+            cornerRadius = CornerRadius((r - half).coerceAtLeast(0f)),
+            style = Stroke(stroke),
+        )
+        isFirst -> clipRect(top = 0f, left = 0f, right = size.width, bottom = size.height) {
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(half, half),
+                size = Size(size.width - stroke, size.height + r),
+                cornerRadius = CornerRadius((r - half).coerceAtLeast(0f)),
+                style = Stroke(stroke),
+            )
+        }
+        isLast -> clipRect(top = 0f, left = 0f, right = size.width, bottom = size.height) {
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(half, -r),
+                size = Size(size.width - stroke, size.height + r - half),
+                cornerRadius = CornerRadius((r - half).coerceAtLeast(0f)),
+                style = Stroke(stroke),
+            )
+        }
+        else -> {
+            drawLine(color, Offset(half, 0f), Offset(half, size.height), stroke)
+            drawLine(color, Offset(size.width - half, 0f), Offset(size.width - half, size.height), stroke)
+        }
     }
 }
 
@@ -958,10 +1187,15 @@ private fun EpisodeListRow(
     checked: Boolean,
     onClick: () -> Unit,
 ) {
+    val rowBg by animateColorAsState(
+        targetValue = if (selecting && checked) SoftOrange.copy(alpha = 0.65f) else Color.Transparent,
+        animationSpec = tween(150),
+        label = "episode_row_bg",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (selecting && checked) SoftOrange.copy(alpha = 0.65f) else Color.Transparent)
+            .background(rowBg)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1003,12 +1237,16 @@ private fun EpisodeGridTile(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(14.dp)
+    val active = selecting && checked
+    val bg by animateColorAsState(if (active) SoftOrange else CardSurface, tween(150), label = "grid_tile_bg")
+    val border by animateColorAsState(if (active) Orange else Line, tween(150), label = "grid_tile_border")
+    val titleColor by animateColorAsState(if (active) AccentInk else Ink, tween(150), label = "grid_tile_ink")
     Surface(
         shape = shape,
-        color = if (selecting && checked) SoftOrange else CardSurface,
+        color = bg,
         modifier = modifier
             .clip(shape)
-            .border(1.dp, if (selecting && checked) Orange else Line, shape)
+            .border(1.dp, border, shape)
             .clickable(onClick = onClick),
     ) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp)) {
@@ -1019,7 +1257,7 @@ private fun EpisodeGridTile(
             ) {
                 Text(
                     "${record.episodeIndex}",
-                    color = if (selecting && checked) AccentInk else Ink,
+                    color = titleColor,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                 )
@@ -1041,12 +1279,14 @@ private fun EpisodeGridTile(
 
 @Composable
 private fun SelectionCircle(checked: Boolean, size: Dp = 20.dp) {
+    val bg by animateColorAsState(if (checked) Orange else Color.Transparent, tween(150), label = "sel_bg")
+    val border by animateColorAsState(if (checked) Orange else Muted.copy(alpha = 0.55f), tween(150), label = "sel_border")
     Box(
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
-            .background(if (checked) Orange else Color.Transparent)
-            .border(1.5.dp, if (checked) Orange else Muted.copy(alpha = 0.55f), CircleShape),
+            .background(bg)
+            .border(1.5.dp, border, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         if (checked) Icon(AppIcons.Check, null, tint = OnOrange, modifier = Modifier.size(size * 0.65f))

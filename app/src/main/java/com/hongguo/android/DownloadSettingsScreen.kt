@@ -1,7 +1,8 @@
 package com.hongguo.android
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -21,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -65,20 +69,22 @@ internal fun DownloadSettingsScreen(downloads: DownloadViewModel, onBack: () -> 
     ) {
         PageHeader("下载设置", "返回", "download_settings_back", onBack)
         SettingsCard("缓存位置") {
-            DownloadStorageMode.entries.forEachIndexed { idx, mode ->
-                if (idx > 0) SettingsDivider()
-                val active = settings.storageMode == mode
-                Row(
-                    Modifier.fillMaxWidth().selectable(active, role = Role.RadioButton) { choose(mode) }.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(selected = active, onClick = null)
-                    Column(Modifier.padding(start = 10.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(mode.label, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            if (active && mode == DownloadStorageMode.SAF_TREE) settings.safTreeLabel.ifBlank { mode.summary } else mode.summary,
-                            color = Muted, fontSize = 11.sp,
-                        )
+            Column(Modifier.selectableGroup()) {
+                DownloadStorageMode.entries.forEachIndexed { idx, mode ->
+                    if (idx > 0) SettingsDivider()
+                    val active = settings.storageMode == mode
+                    Row(
+                        Modifier.fillMaxWidth().selectable(active, role = Role.RadioButton) { choose(mode) }.padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = active, onClick = null)
+                        Column(Modifier.padding(start = 10.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(mode.label, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (active && mode == DownloadStorageMode.SAF_TREE) settings.safTreeLabel.ifBlank { mode.summary } else mode.summary,
+                                color = Muted, fontSize = 12.sp, lineHeight = 18.sp,
+                            )
+                        }
                     }
                 }
             }
@@ -96,7 +102,10 @@ internal fun DownloadSettingsScreen(downloads: DownloadViewModel, onBack: () -> 
             }
         }
         SettingsCard("默认清晰度") {
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp).selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 listOf("" to "自动最佳", "1080p" to "1080P", "720p" to "720P", "480p" to "480P").forEach { (key, label) ->
                     OptionChip(label, normalizeQualityToken(settings.defaultQuality) == key) { downloads.updateSettings { it.copy(defaultQuality = key) } }
                 }
@@ -169,20 +178,38 @@ private fun SettingsCard(title: String, content: @Composable () -> Unit) {
 
 @Composable
 private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, color = Muted, fontSize = 11.sp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
         }
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                uncheckedThumbColor = Muted,
+                uncheckedBorderColor = Muted,
+                uncheckedTrackColor = Cream,
+            ),
+        )
     }
 }
 
 @Composable
 private fun <T> LabeledChips(title: String, options: List<Pair<T, String>>, current: T, onSelect: (T) -> Unit) {
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()).selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             options.forEach { (value, label) -> OptionChip(label, value == current) { onSelect(value) } }
         }
     }
@@ -190,13 +217,20 @@ private fun <T> LabeledChips(title: String, options: List<Pair<T, String>>, curr
 
 @Composable
 private fun OptionChip(label: String, active: Boolean, onClick: () -> Unit) {
+    val bg by animateColorAsState(if (active) SoftOrange else Cream, tween(160), label = "dl_chip_bg")
+    val border by animateColorAsState(if (active) Orange else Line, tween(160), label = "dl_chip_border")
+    val ink by animateColorAsState(if (active) AccentInk else Ink, tween(160), label = "dl_chip_ink")
     Surface(
-        shape = CircleShape, color = if (active) SoftOrange else Cream,
-        modifier = Modifier.clip(CircleShape).border(1.dp, if (active) Orange else Line, CircleShape).clickable(onClick = onClick),
+        shape = CircleShape,
+        color = bg,
+        modifier = Modifier
+            .clip(CircleShape)
+            .border(1.dp, border, CircleShape)
+            .selectable(selected = active, role = Role.RadioButton, onClick = onClick),
     ) {
         Text(
-            label, color = if (active) AccentInk else Ink, fontSize = 13.sp,
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            label, color = ink, fontSize = 13.sp,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
         )
     }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
@@ -48,11 +49,22 @@ internal fun themeAppliedMessage(style: AppThemeStyle, chosen: Boolean): String 
 internal fun ThemeOnboardingDialog(current: AppThemeStyle, onConfirm: (AppThemeStyle) -> Unit, onSkip: () -> Unit) {
     var pending by rememberSaveable { mutableStateOf(current) }
     val systemDark = isSystemInDarkTheme()
-    Dialog(onDismissRequest = onSkip,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, dismissOnBackPress = true)) {
+    Dialog(
+        onDismissRequest = onSkip,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnClickOutside = false,
+            dismissOnBackPress = true,
+        ),
+    ) {
         HongguoTheme(pending, dark = systemDark, applyToWindow = false) {
-            Surface(shape = RoundedCornerShape(24.dp), color = Canvas,
-                modifier = Modifier.padding(16.dp).widthIn(max = 440.dp).fillMaxWidth().testTag("theme_onboarding")) {
+            ImmersiveDialogWindow()
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = Canvas,
+                modifier = Modifier.safeDrawingPadding().padding(16.dp).widthIn(max = 440.dp).fillMaxWidth().testTag("theme_onboarding"),
+            ) {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text("选择你喜欢的界面风格", color = Ink, fontSize = 21.sp, lineHeight = 28.sp,

@@ -57,8 +57,10 @@ internal fun AppNavigation(selected: AppTab, onSelect: (AppTab) -> Unit, modifie
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     val active = when (selected) {
-        AppTab.HISTORY, AppTab.OFFLINE_CACHE -> AppTab.FAVORITES
-        AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE, AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS, AppTab.STORAGE_SETTINGS, AppTab.DOWNLOADS, AppTab.DOWNLOAD_SETTINGS, AppTab.ABOUT, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES -> AppTab.MINE
+        AppTab.HISTORY, AppTab.OVERVIEW, AppTab.FOLLOWING, AppTab.OFFLINE_CACHE -> AppTab.FAVORITES
+        AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE, AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS,
+        AppTab.STORAGE_SETTINGS, AppTab.DOWNLOADS, AppTab.DOWNLOAD_SETTINGS, AppTab.ABOUT, AppTab.PLAY_HISTORY,
+        AppTab.LOCAL_FAVORITES, AppTab.WATCH_STATS -> AppTab.MINE
         else -> selected
     }
     val tabs = navTabs(style)
@@ -194,25 +196,34 @@ internal fun AppNavigationRail(selected: AppTab, onSelect: (AppTab) -> Unit, sty
     val focus = LocalFocusManager.current
     val tabs = navTabs(style)
     val active = when (selected) {
-        AppTab.HISTORY, AppTab.OFFLINE_CACHE -> AppTab.FAVORITES
+        AppTab.HISTORY, AppTab.OVERVIEW, AppTab.FOLLOWING, AppTab.OFFLINE_CACHE -> AppTab.FAVORITES
         AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE, AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS,
-        AppTab.STORAGE_SETTINGS, AppTab.DOWNLOADS, AppTab.DOWNLOAD_SETTINGS, AppTab.ABOUT, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES -> AppTab.MINE
+        AppTab.STORAGE_SETTINGS, AppTab.DOWNLOADS, AppTab.DOWNLOAD_SETTINGS, AppTab.ABOUT, AppTab.PLAY_HISTORY,
+        AppTab.LOCAL_FAVORITES, AppTab.WATCH_STATS -> AppTab.MINE
         else -> selected
     }
     // 沉浸暗场也有浅色版本，白色未选中项在浅色画布上看不见；两种模式都用随主题变化的次要色。
     val secondary = Muted
     Surface(color = if (style == AppThemeStyle.CARDS) CardSurface else Canvas, tonalElevation = 0.dp,
         shadowElevation = 0.dp, modifier = modifier.fillMaxHeight()) {
-        Column(Modifier.width(84.dp).fillMaxHeight().navigationBarsPadding().padding(vertical = 10.dp),
+        Column(Modifier.width(84.dp).fillMaxHeight().navigationBarsPadding().padding(vertical = 10.dp).selectableGroup(),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             tabs.forEach { item ->
                 val tab = item.tab
                 val isSelected = active == tab
+                val pop = remember { Animatable(1f) }
+                LaunchedEffect(isSelected) {
+                    if (isSelected) { pop.snapTo(.86f); pop.animateTo(1f, spring(dampingRatio = .45f, stiffness = 420f)) }
+                }
+                val popLayer = Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value }
                 val color by animateColorAsState(when {
                     !isSelected -> secondary
                     style == AppThemeStyle.WARM -> AccentInk
                     else -> Ink
                 }, tween(180), label = "rail_color_${tab.name}")
+                val mark = animateFloatAsState(if (isSelected) 1f else 0f,
+                    spring(dampingRatio = .72f, stiffness = Spring.StiffnessMediumLow), label = "rail_mark_${tab.name}")
+                val pillColor = if (style == AppThemeStyle.WARM) SoftOrange else Cream
                 Column(Modifier.fillMaxWidth().weight(1f).heightIn(min = 56.dp)
                     .selectable(selected = isSelected, role = Role.Tab, onClick = {
                         keyboard?.hide()
@@ -220,10 +231,27 @@ internal fun AppNavigationRail(selected: AppTab, onSelect: (AppTab) -> Unit, sty
                         onSelect(tab)
                     }).testTag("nav_rail_${tab.name.lowercase(Locale.ROOT)}").padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Icon(if (isSelected) item.selectedIcon else item.icon, contentDescription = item.label,
-                        tint = color, modifier = Modifier.size(23.dp))
+                    Box(
+                        modifier = Modifier.width(52.dp).height(32.dp).clip(RoundedCornerShape(50)).drawBehind {
+                            val m = mark.value
+                            if (m > 0.01f) {
+                                val w = size.width * (.55f + .45f * m)
+                                drawRoundRect(
+                                    color = pillColor.copy(alpha = pillColor.alpha * m.coerceIn(0f, 1f)),
+                                    topLeft = Offset((size.width - w) / 2f, 0f),
+                                    size = Size(w, size.height),
+                                    cornerRadius = CornerRadius(size.height / 2f),
+                                )
+                            }
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(if (isSelected) item.selectedIcon else item.icon, contentDescription = item.label,
+                            tint = color, modifier = popLayer.size(23.dp))
+                    }
                     Spacer(Modifier.height(4.dp))
-                    Text(item.label, color = color, fontSize = 11.sp, maxLines = 1)
+                    Text(item.label, color = color, fontSize = 11.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
                 }
             }
         }

@@ -171,7 +171,7 @@ internal fun LazyListScope.cloudLibraryItems(
                     modifier = Modifier
                         .weight(1f)
                         .slidingIndicator(tabs, selectedSection, Orange, width = 20.dp, height = 3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(22.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
                     cloudLibrarySections.forEach { (section, title) ->
@@ -194,12 +194,16 @@ internal fun LazyListScope.cloudLibraryItems(
                                 color = labelColor,
                                 fontSize = animatedTabSize(selected, 18.sp, 15.sp),
                                 fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
                             )
                             Text(
                                 text = count.toString(),
                                 color = countColor,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(bottom = 1.dp),
                             )
                         }
@@ -211,12 +215,14 @@ internal fun LazyListScope.cloudLibraryItems(
                         onClick = accountModel::refresh,
                         enabled = !state.busy,
                         modifier = Modifier.testTag("account_refresh"),
-                    ) { Text("刷新", fontSize = 13.sp) }
+                    ) { Text("刷新", color = AccentInk, fontSize = 13.sp, maxLines = 1, softWrap = false) }
                 } else if (showTitle) {
                     Text(
                         text = "我的记录",
                         color = Muted,
                         fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(bottom = 11.dp),
                     )
                 }

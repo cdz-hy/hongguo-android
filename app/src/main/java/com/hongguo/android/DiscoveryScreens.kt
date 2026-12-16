@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -36,18 +37,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +62,13 @@ import java.util.Locale
 
 @Composable
 internal fun HomeScreen(state: HongguoUiState, model: HongguoViewModel) {
+    val portraitGrid = rememberLazyGridState()
+    val landscapeGrid = rememberLazyGridState()
+    val grid = if (isWideLayout()) landscapeGrid else portraitGrid
+    RecommendationPreloadEffect(state, model) {
+        if (grid.isScrollInProgress) null
+        else nextRecommendationAfterVisible(state.home.items, grid.layoutInfo.visibleItemsInfo.map { it.key })
+    }
     Box(
         Modifier.fillMaxSize().homeFeedSwipe(
             current = state.homeFeed,
@@ -73,7 +76,7 @@ internal fun HomeScreen(state: HongguoUiState, model: HongguoViewModel) {
         ),
     ) {
         CatalogGrid(
-            feed = state.home, tagPrefix = "home", emptyTitle = "这一页暂时没有剧集", columns = warmColumns(),
+            feed = state.home, grid = grid, tagPrefix = "home", emptyTitle = "这一页暂时没有剧集", columns = warmColumns(),
             emptyHint = "可以刷新，或切换上方内容类型。", onOpen = model::openDrama,
             onRetry = model::retryHome, onMore = model::loadMoreHome, skipLeading = 1,
             feedTabs = { HomeFeedTabs(state, model) },
@@ -82,7 +85,7 @@ internal fun HomeScreen(state: HongguoUiState, model: HongguoViewModel) {
                     CatalogSearchEntry("搜索剧名，发现好故事", "home_search") { model.selectTab(AppTab.SEARCH) }
                 }
                 state.home.items.firstOrNull()?.let { featured ->
-                    item(key = "home_featured", span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = featured.id, span = { GridItemSpan(maxLineSpan) }) {
                         WarmFeaturedBanner(featured, onOpen = { model.openDrama(featured) }, onPlay = { model.playDrama(featured) })
                     }
                 }
@@ -197,10 +200,12 @@ internal fun WatchProgress(entry: LibraryEntry, modifier: Modifier = Modifier, t
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun CategoryScreen(state: HongguoUiState, model: HongguoViewModel) {
-    var showFilters by rememberSaveable { mutableStateOf(false) }
+internal fun CategoryScreen(
+    state: HongguoUiState,
+    model: HongguoViewModel,
+    header: @Composable (stacked: Boolean) -> Unit,
+) {
     val items = state.category.items
     val columns = warmColumns()
     val wide = isWideLayout()
@@ -218,62 +223,55 @@ internal fun CategoryScreen(state: HongguoUiState, model: HongguoViewModel) {
             canLoadMore,
             model::loadMoreBrowse,
         )
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(if (wide) (columns - 1).coerceIn(2, 5) else columns),
-            state = grid,
-            modifier = Modifier.fillMaxSize().testTag("category_results"),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp).plusNavClearance(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            if (!headerInLeft) {
-                item(key = "category_header", span = { GridItemSpan(maxLineSpan) }) {
-                    DiscoverSharedHeader(
-                        state = state,
-                        model = model,
-                        searchTag = "category_search",
-                        calendarTag = "category_calendar",
-                        rankTag = "category_rank",
-                        genreTagPrefix = "genre_",
-                        filterTag = "toggle_filters",
-                        stacked = false,
-                        onOpenFilters = { showFilters = true },
-                    )
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val gridColumns = if (wide) (maxWidth / 120.dp).toInt().coerceIn(2, 4) else columns
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(gridColumns),
+                state = grid,
+                modifier = Modifier.fillMaxSize().testTag("category_results"),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp).plusNavClearance(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                if (!headerInLeft) {
+                    item(key = "category_header", span = { GridItemSpan(maxLineSpan) }) {
+                        header(false)
+                    }
                 }
-            }
-            if (state.category.loading && items.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) { CatalogLoading("正在读取剧集…") }
-            }
-            if (state.category.loaded && !state.category.loading && items.isEmpty() && state.category.error == null) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    EmptyPrompt("没有符合条件的剧集", "试试减少筛选条件，或切换内容类型。")
+                if (state.category.loading && items.isEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { CatalogLoading("正在读取剧集…") }
                 }
-            }
-            itemsIndexed(items, key = { _, card -> card.id }) { index, card ->
-                EditorialPosterTile(
-                    card = card,
-                    tag = "category_result_$index",
-                    modifier = Modifier.animateItem(),
-                ) { model.openDrama(card) }
-            }
-            state.category.error?.let { error ->
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    FailurePanel(
-                        error,
-                        if (canLoadMore && items.isNotEmpty() && state.category.hasMore) model::loadMoreBrowse else model::applyBrowse,
-                        "category_retry",
-                    )
+                if (state.category.loaded && !state.category.loading && items.isEmpty() && state.category.error == null) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        EmptyPrompt("没有符合条件的剧集", "试试减少筛选条件，或切换内容类型。")
+                    }
                 }
-            }
-            if (state.category.hasMore && items.isNotEmpty() && state.category.error == null) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    if (canLoadMore) LoadAheadFooter("category_load_more")
-                    else Text("请先应用新的筛选条件", Modifier.fillMaxWidth().padding(vertical = 8.dp), color = Muted, fontSize = 12.sp)
+                itemsIndexed(items, key = { _, card -> card.id }) { index, card ->
+                    EditorialPosterTile(
+                        card = card,
+                        tag = "category_result_$index",
+                        modifier = Modifier.animateItem(),
+                    ) { model.openDrama(card) }
                 }
-            }
-            if (!state.category.loading && !state.category.hasMore && items.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text("已经到底了", Modifier.fillMaxWidth().padding(vertical = 8.dp), color = Muted, fontSize = 12.sp)
+                state.category.error?.let { error ->
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        FailurePanel(
+                            error,
+                            if (canLoadMore && items.isNotEmpty() && state.category.hasMore) model::loadMoreBrowse else model::applyBrowse,
+                            "category_retry",
+                        )
+                    }
+                }
+                if (state.category.hasMore && items.isNotEmpty() && state.category.error == null) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        if (canLoadMore) LoadAheadFooter("category_load_more")
+                        else Text("请先应用新的筛选条件", Modifier.fillMaxWidth().padding(vertical = 8.dp), color = Muted, fontSize = 12.sp)
+                    }
+                }
+                if (!state.category.loading && !state.category.hasMore && items.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Text("已经到底了", Modifier.fillMaxWidth().padding(vertical = 8.dp), color = Muted, fontSize = 12.sp)
+                    }
                 }
             }
         }
@@ -286,32 +284,13 @@ internal fun CategoryScreen(state: HongguoUiState, model: HongguoViewModel) {
                     Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp + LocalNavClearance.current),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    DiscoverSharedHeader(
-                        state = state,
-                        model = model,
-                        searchTag = "category_search",
-                        calendarTag = "category_calendar",
-                        rankTag = "category_rank",
-                        genreTagPrefix = "genre_",
-                        filterTag = "toggle_filters",
-                        stacked = true,
-                        onOpenFilters = { showFilters = true },
-                    )
+                    header(true)
                 }
             },
             right = { Results(headerInLeft = true) },
         )
     } else {
         Results(headerInLeft = false)
-    }
-
-    if (showFilters) {
-        ModalBottomSheet(
-            onDismissRequest = { model.discardBrowseDraft(); showFilters = false },
-            containerColor = CardSurface,
-        ) {
-            FilterSheetContent(state, model) { showFilters = false }
-        }
     }
 }
 
@@ -340,17 +319,14 @@ internal fun CatalogTextTab(label: String, isSelected: Boolean, tag: String, mod
 
 @Composable
 private fun CatalogGrid(
-    feed: FeedState, tagPrefix: String, emptyTitle: String, emptyHint: String,
+    feed: FeedState, grid: LazyGridState, tagPrefix: String, emptyTitle: String, emptyHint: String,
     onOpen: (DramaCard) -> Unit, onRetry: () -> Unit, onMore: () -> Unit,
     canLoadMore: Boolean = true, columns: Int = 0, skipLeading: Int = 0,
     feedTabs: (@Composable () -> Unit)? = null, header: LazyGridScope.() -> Unit,
 ) {
     val minimumCardWidth = if (LocalDensity.current.fontScale >= 1.5f) 184.dp else 148.dp
     val wide = isWideLayout()
-    val portraitGrid = rememberLazyGridState()
-    val landscapeGrid = rememberLazyGridState()
     val controlsGrid = rememberLazyGridState()
-    val grid = if (wide) landscapeGrid else portraitGrid
     val resultColumns = if (wide) 2 else columns
     val results: @Composable () -> Unit = {
         LoadAheadEffect(feed, { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 },
@@ -389,7 +365,7 @@ private fun CatalogGrid(
         Row(Modifier.fillMaxSize()) {
             LazyVerticalGrid(columns = GridCells.Fixed(1), state = controlsGrid,
                 modifier = Modifier.weight(1f).fillMaxHeight(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp).plusNavClearance(),
                 verticalArrangement = Arrangement.spacedBy(12.dp), content = header)
             Box(Modifier.width(1.dp).fillMaxHeight().background(Muted.copy(alpha = .16f)))
             Column(Modifier.weight(1f).fillMaxHeight()) {

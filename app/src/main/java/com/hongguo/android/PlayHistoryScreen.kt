@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 internal fun PlayHistoryScreen(state: HongguoUiState, model: HongguoViewModel) {
     var managing by rememberSaveable(state.historyOwnerId) { mutableStateOf(false) }
     var confirmClear by rememberSaveable(state.historyOwnerId) { mutableStateOf(false) }
+    LaunchedEffect(state.history.isEmpty()) { if (state.history.isEmpty()) managing = false }
     Column(Modifier.fillMaxSize().testTag("play_history_screen")) {
         LocalPageHeader("观看历史", "play_history_back", model::closeMyLibrary, state.history.isNotEmpty(), managing,
             { managing = !managing }, { confirmClear = true }, "history")
@@ -41,6 +42,7 @@ internal fun LocalFavoritesScreen(state: HongguoUiState, model: HongguoViewModel
     var confirmClear by rememberSaveable(state.historyOwnerId) { mutableStateOf(false) }
     val entries = state.chaseFavorites.map { it.entry }
     val canClear = state.historyOwnerId == null && state.favorites.isNotEmpty()
+    LaunchedEffect(entries.isEmpty()) { if (entries.isEmpty()) managing = false }
     LaunchedEffect(state.historyOwnerId) {
         model.backfillPlaceholderFavoritesIfNeeded()
     }
@@ -68,8 +70,8 @@ private fun LocalPageHeader(title: String, backTag: String, onBack: () -> Unit, 
             }
         }
         if (hasEntries) {
-            if (managing && showClear) TextButton(onClick = onClear, modifier = Modifier.testTag("clear_$kind")) { Text("清空") }
-            TextButton(onClick = onManage, modifier = Modifier.testTag("library_manage")) { Text(if (managing) "完成" else "管理", color = Muted) }
+            if (managing && showClear) TextButton(onClick = onClear, modifier = Modifier.testTag("clear_$kind")) { Text("清空", color = AccentInk) }
+            TextButton(onClick = onManage, modifier = Modifier.testTag("library_manage")) { Text(if (managing) "完成" else "管理", color = if (managing) AccentInk else Muted) }
         }
     }
 }

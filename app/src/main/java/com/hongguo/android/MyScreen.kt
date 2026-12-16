@@ -2,6 +2,13 @@ package com.hongguo.android
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -133,6 +142,8 @@ internal fun MyScreen(
         MyMainMenuCard(
             themeLabel = state.themeStyle.label,
             updateState = updateState,
+            watchStats = model.watchStats,
+            onWatchStats = model::openWatchStats,
             onSettings = openSettings,
             onAbout = openAbout,
             onQuickUpdate = updateModel::checkForUpdates,
@@ -522,11 +533,12 @@ private fun BentoStatTile(
     }
 }
 
-/** Only two entries on 我的: 软件设置 and 关于软件. */
 @Composable
 private fun MyMainMenuCard(
     themeLabel: String,
     updateState: UpdateUiState,
+    watchStats: WatchStatsStore,
+    onWatchStats: () -> Unit,
     onSettings: () -> Unit,
     onAbout: () -> Unit,
     onQuickUpdate: () -> Unit,
@@ -542,139 +554,144 @@ private fun MyMainMenuCard(
             .border(1.dp, Line, shape),
     ) {
         Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("my_settings")
-                    .clickable(onClick = onSettings)
-                    .padding(horizontal = 16.dp, vertical = 15.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Cream),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(AppIcons.Settings, null, Modifier.size(19.dp), tint = Ink)
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("软件设置", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("外观 · 播放 · 账号 · 下载 · 存储", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Text(themeLabel, color = Muted, fontSize = 12.sp, maxLines = 1)
-                Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
-            }
-
+            WatchStatsEntry(watchStats, onWatchStats)
             HorizontalDivider(
                 color = Line.copy(alpha = 0.55f),
                 modifier = Modifier.padding(start = 64.dp, end = 16.dp),
             )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("my_about")
-                    .clickable(onClick = onAbout)
-                    .padding(horizontal = 16.dp, vertical = 15.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            MyMainMenuRow(
+                title = "软件设置",
+                subtitle = "外观 · 播放 · 账号 · 下载 · 存储",
+                icon = AppIcons.Settings,
+                tag = "my_settings",
+                onClick = onSettings,
             ) {
-                Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Cream),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(AppIcons.Info, null, Modifier.size(19.dp), tint = Ink)
-                    }
-                    if (update != null) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .offset(x = 2.dp, y = (-2).dp)
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(Orange)
-                                .border(1.5.dp, CardSurface, CircleShape),
-                        )
-                    }
+                MyMenuStatus(themeLabel)
+            }
+            HorizontalDivider(
+                color = Line.copy(alpha = 0.55f),
+                modifier = Modifier.padding(start = 64.dp, end = 16.dp),
+            )
+            val pct = updateState.downloadProgress?.let { (it.coerceIn(0f, 1f) * 100).toInt() }
+            val ready = !updateState.downloading && updateState.downloadedFile != null && update != null
+            MyMainMenuRow(
+                title = "关于软件",
+                subtitle = when {
+                    updateState.downloading -> if (pct != null) "后台下载更新中 $pct%" else "后台下载更新中…"
+                    ready -> "v${update.versionName} 已下载就绪 · 点此安装"
+                    update != null -> "发现新版本 v${update.versionName} · 版本与许可"
+                    else -> "红果轻享版 v${BuildConfig.VERSION_NAME} · 检查更新"
+                },
+                icon = AppIcons.Info,
+                tag = "my_about",
+                onClick = onAbout,
+                showDot = update != null,
+            ) {
+                val badge = when {
+                    updateState.downloading -> if (pct != null) "下载 $pct%" else "下载中"
+                    ready -> "待安装"
+                    update != null -> "新版 ${update.versionName}"
+                    else -> null
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("关于软件", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    val pct = updateState.downloadProgress?.let { (it.coerceIn(0f, 1f) * 100).toInt() }
-                    Text(
-                        text = when {
-                            updateState.downloading -> if (pct != null) "后台下载更新中 $pct%" else "后台下载更新中…"
-                            updateState.downloadedFile != null && update != null -> "v${update.versionName} 已下载就绪 · 点此安装"
-                            update != null -> "发现新版本 v${update.versionName} · 版本与许可"
-                            else -> "红果轻享版 v${BuildConfig.VERSION_NAME} · 检查更新"
-                        },
-                        color = Muted,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (updateState.downloading) {
-                    val pct = updateState.downloadProgress?.let { (it.coerceIn(0f, 1f) * 100).toInt() }
-                    Surface(
-                        shape = CircleShape,
-                        color = SoftOrange,
-                        modifier = Modifier
-                            .testTag("my_update_badge")
-                            .clickable(onClick = onQuickUpdate),
-                    ) {
-                        Text(
-                            text = if (pct != null) "下载 $pct%" else "下载中",
-                            color = AccentInk,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        )
-                    }
-                } else if (updateState.downloadedFile != null && update != null) {
-                    Surface(
-                        shape = CircleShape,
-                        color = StatusOkSoft,
-                        modifier = Modifier
-                            .testTag("my_update_badge")
-                            .clickable(onClick = onQuickUpdate),
-                    ) {
-                        Text(
-                            text = "待安装",
-                            color = StatusOk,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        )
-                    }
-                } else if (update != null) {
-                    Surface(
-                        shape = CircleShape,
-                        color = SoftOrange,
-                        modifier = Modifier
-                            .testTag("my_update_badge")
-                            .clickable(onClick = onQuickUpdate),
-                    ) {
-                        Text(
-                            text = "新版 ${update.versionName}",
-                            color = AccentInk,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        )
-                    }
+                if (badge == null) {
+                    MyMenuStatus("v${BuildConfig.VERSION_NAME}")
                 } else {
-                    Text("v${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 12.sp, maxLines = 1)
+                    Surface(
+                        shape = CircleShape,
+                        color = if (ready) StatusOkSoft else SoftOrange,
+                        modifier = Modifier
+                            .testTag("my_update_badge")
+                            .clickable(onClick = onQuickUpdate),
+                    ) {
+                        Text(
+                            text = badge,
+                            color = if (ready) StatusOk else AccentInk,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                    }
                 }
-                Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
             }
         }
+    }
+}
+
+@Composable
+private fun WatchStatsEntry(store: WatchStatsStore, onClick: () -> Unit) {
+    val today = rememberWatchToday(store)
+    val stats by store.state.collectAsStateWithLifecycle()
+    val watched = stats.millisOn(today)
+    val summary = if (watched > 0) "今日 ${formatWatchDuration(watched)}" else "今日未看"
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Keep the title readable even in a narrow landscape pane or with large text.
+        val compact = maxWidth < 302.dp * LocalDensity.current.fontScale
+        MyMainMenuRow(
+            title = "观看统计",
+            subtitle = if (compact) summary else "本机记录 · 近 16 周",
+            icon = AppIcons.CalendarMonth,
+            tag = "my_watch_stats",
+            onClick = onClick,
+        ) {
+            if (!compact) {
+                Text(summary, color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MyMenuStatus(text: String) {
+    Text(text, color = Muted, fontSize = 12.sp, maxLines = 1)
+}
+
+@Composable
+private fun MyMainMenuRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    tag: String,
+    onClick: () -> Unit,
+    showDot: Boolean = false,
+    trailing: @Composable () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(tag)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(modifier = Modifier.size(36.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Cream),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, null, Modifier.size(19.dp), tint = Ink)
+            }
+            if (showDot) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 2.dp, y = (-2).dp)
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(Orange)
+                        .border(1.5.dp, CardSurface, CircleShape),
+                )
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        trailing()
+        Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
     }
 }
 
@@ -923,30 +940,33 @@ internal fun ThemeStyleScreen(state: HongguoUiState, model: HongguoViewModel, on
             ) {
                 Text("外观模式", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 val current = state.themeMode.orDefaultFor(state.themeStyle)
+                val modePill = rememberTabIndicator()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(Cream)
                         .padding(4.dp)
+                        .slidingPill(modePill, current, CardSurface, corner = 10.dp)
                         .selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     ThemeMode.entries.forEach { mode ->
                         val selected = current == mode
+                        val labelColor by animatedTabColor(selected, AccentInk, Muted)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .tabAnchor(modePill, mode)
                                 .heightIn(min = 40.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) CardSurface else Color.Transparent)
                                 .selectable(selected = selected, role = Role.RadioButton) { model.setThemeMode(mode) }
                                 .testTag("theme_mode_${mode.key}"),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = mode.label,
-                                color = if (selected) AccentInk else Muted,
+                                color = labelColor,
                                 fontSize = 13.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             )
@@ -1026,6 +1046,17 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 SettingSwitch(
+                    title = "推荐预加载",
+                    subtitle = "提前准备下一部短剧的续播集，没看过则准备第一集",
+                    checked = state.preloadRecommend,
+                    tag = "settings_preload_recommend",
+                    onChange = model::setPreloadRecommend,
+                )
+                HorizontalDivider(
+                    color = Line.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                SettingSwitch(
                     title = "返回桌面时自动进入画中画",
                     subtitle = "播放时按主页键或用手势返回桌面，可在小窗中继续观看",
                     checked = state.autoPictureInPicture,
@@ -1042,6 +1073,10 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                     checked = state.backgroundPlayback,
                     tag = "settings_background_playback",
                     onChange = model::setBackgroundPlayback,
+                )
+                HorizontalDivider(
+                    color = Line.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 SettingSwitch(
                     title = "竖屏默认隐藏状态栏",
@@ -1100,15 +1135,18 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                         val label = playbackQualityLabel(quality)
                         val tagId = quality.ifEmpty { "auto" }
                         val chipShape = RoundedCornerShape(12.dp)
+                        val chipBg by animateColorAsState(if (selected) SoftOrange else Canvas, tween(160), label = "pq_bg_$tagId")
+                        val chipBorder by animateColorAsState(if (selected) Orange else Color.Transparent, tween(160), label = "pq_border_$tagId")
+                        val chipInk by animateColorAsState(if (selected) AccentInk else Ink, tween(160), label = "pq_ink_$tagId")
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 40.dp)
                                 .clip(chipShape)
-                                .background(if (selected) SoftOrange else Canvas)
+                                .background(chipBg)
                                 .border(
                                     width = 1.dp,
-                                    color = if (selected) Orange else Color.Transparent,
+                                    color = chipBorder,
                                     shape = chipShape,
                                 )
                                 .selectable(selected = selected, role = Role.RadioButton) {
@@ -1119,7 +1157,7 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                         ) {
                             Text(
                                 text = label,
-                                color = if (selected) AccentInk else Ink,
+                                color = chipInk,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -1166,15 +1204,18 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                                 val selected = state.playbackSpeed == speed
                                 val label = playbackSpeedLabel(speed)
                                 val chipShape = RoundedCornerShape(12.dp)
+                                val chipBg by animateColorAsState(if (selected) SoftOrange else Canvas, tween(160), label = "ps_bg_$label")
+                                val chipBorder by animateColorAsState(if (selected) Orange else Color.Transparent, tween(160), label = "ps_border_$label")
+                                val chipInk by animateColorAsState(if (selected) AccentInk else Ink, tween(160), label = "ps_ink_$label")
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 40.dp)
                                         .clip(chipShape)
-                                        .background(if (selected) SoftOrange else Canvas)
+                                        .background(chipBg)
                                         .border(
                                             width = 1.dp,
-                                            color = if (selected) Orange else Color.Transparent,
+                                            color = chipBorder,
                                             shape = chipShape,
                                         )
                                         .selectable(selected = selected, role = Role.RadioButton) {
@@ -1185,7 +1226,7 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                                 ) {
                                     Text(
                                         text = label,
-                                        color = if (selected) AccentInk else Ink,
+                                        color = chipInk,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     )
@@ -1276,7 +1317,7 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                     onSelect = model::setLandscapeHorizontalGesture,
                 )
                 Text(
-                    text = "长按画面可临时加速，下滑可锁定或解除倍速。",
+                    text = "长按画面可临时加速。长按后下滑锁定倍速，再次长按下滑解除。",
                     color = Muted,
                     fontSize = 12.sp,
                     lineHeight = 19.sp,
@@ -1351,15 +1392,18 @@ private fun <T> PlaybackGestureOptionGroup(
             options.forEach { option ->
                 val isSelected = option == selected
                 val chipShape = RoundedCornerShape(12.dp)
+                val chipBg by animateColorAsState(if (isSelected) SoftOrange else Canvas, tween(160), label = "pg_bg")
+                val chipBorder by animateColorAsState(if (isSelected) Orange else Color.Transparent, tween(160), label = "pg_border")
+                val chipInk by animateColorAsState(if (isSelected) AccentInk else Ink, tween(160), label = "pg_ink")
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 38.dp)
                         .clip(chipShape)
-                        .background(if (isSelected) SoftOrange else Canvas)
+                        .background(chipBg)
                         .border(
                             width = 1.dp,
-                            color = if (isSelected) Orange else Color.Transparent,
+                            color = chipBorder,
                             shape = chipShape,
                         )
                         .selectable(selected = isSelected, role = Role.RadioButton) {
@@ -1370,7 +1414,7 @@ private fun <T> PlaybackGestureOptionGroup(
                 ) {
                     Text(
                         text = labelOf(option),
-                        color = if (isSelected) AccentInk else Ink,
+                        color = chipInk,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -1386,6 +1430,7 @@ private fun <T> PlaybackGestureOptionGroup(
 internal fun StorageSettingsScreen(
     updateState: UpdateUiState,
     updateModel: UpdateViewModel,
+    model: HongguoViewModel,
     onBack: () -> Unit,
     downloadState: DownloadUiState = DownloadUiState(),
     onOpenDownloads: () -> Unit = {},
@@ -1536,9 +1581,11 @@ internal fun StorageSettingsScreen(
                 }
 
                 val canClearAll = !loading && !clearing && snapshot.totalBytes > 0L
+                val clearBg by animateColorAsState(if (canClearAll) Orange else Cream, tween(180), label = "storage_clear_bg")
+                val clearInk by animateColorAsState(if (canClearAll) OnOrange else Muted, tween(180), label = "storage_clear_ink")
                 Surface(
                     shape = CircleShape,
-                    color = if (canClearAll) Orange else Cream,
+                    color = clearBg,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 44.dp)
@@ -1560,7 +1607,7 @@ internal fun StorageSettingsScreen(
                                 AppIcons.Delete,
                                 null,
                                 Modifier.size(17.dp),
-                                tint = if (canClearAll) OnOrange else Muted,
+                                tint = clearInk,
                             )
                         }
                         Text(
@@ -1569,26 +1616,32 @@ internal fun StorageSettingsScreen(
                                 canClearAll -> "一键清理全部缓存（${CacheStorage.formatBytes(snapshot.totalBytes)}）"
                                 else -> "缓存已清空"
                             },
-                            color = if (canClearAll) OnOrange else Muted,
+                            color = clearInk,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
 
-                feedback?.let { message ->
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = StatusOkSoft,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                AnimatedVisibility(
+                    visible = feedback != null,
+                    enter = fadeIn(tween(180)) + expandVertically(tween(200)),
+                    exit = fadeOut(tween(140)) + shrinkVertically(tween(180)),
+                ) {
+                    feedback?.let { message ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = StatusOkSoft,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Icon(AppIcons.VerifiedUser, null, Modifier.size(16.dp), tint = StatusOk)
-                            Text(message, color = StatusOk, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(AppIcons.VerifiedUser, null, Modifier.size(16.dp), tint = StatusOk)
+                                Text(message, color = StatusOk, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            }
                         }
                     }
                 }
@@ -1692,6 +1745,45 @@ internal fun StorageSettingsScreen(
                 )
             }
         }
+        val stats by model.watchStats.state.collectAsStateWithLifecycle()
+        ClearWatchStatsRow(enabled = stats.dayMillis.isNotEmpty()) { model.watchTimeTracker.clear() }
+    }
+}
+
+@Composable
+internal fun ClearWatchStatsRow(enabled: Boolean, onClear: () -> Unit) {
+    var confirming by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(18.dp)
+    Surface(
+        shape = shape, color = CardSurface,
+        modifier = Modifier.fillMaxWidth().border(1.dp, Line, shape),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().testTag("storage_clear_watch_stats")
+                .clickable(enabled = enabled, role = Role.Button) { confirming = true }
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(AppIcons.CalendarMonth, null, Modifier.size(19.dp), tint = if (enabled) AccentInk else Muted)
+            Text("清空观看统计", color = if (enabled) AccentInk else Muted,
+                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            if (!enabled) Text("暂无记录", color = Muted, fontSize = 12.sp)
+        }
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text("清空观看统计？") },
+            text = { Text("将永久删除本机所有观看时长和热力图数据。观看历史和续播进度会保留。") },
+            confirmButton = {
+                TextButton(
+                    onClick = { confirming = false; onClear() },
+                    modifier = Modifier.testTag("confirm_clear_watch_stats"),
+                ) { Text("确认清空") }
+            },
+            dismissButton = { TextButton(onClick = { confirming = false }) { Text("取消") } },
+        )
     }
 }
 
@@ -2004,7 +2096,7 @@ internal fun ThemeOption(
     previewDark: Boolean? = null,
     onSelect: () -> Unit,
 ) {
-    val ring = if (selected) Orange else Color.Transparent
+    val ring by animateColorAsState(if (selected) Orange else Color.Transparent, tween(180), label = "theme_ring_${style.key}")
     Column(
         modifier
             .clip(RoundedCornerShape(16.dp))
@@ -2160,23 +2252,26 @@ private fun DisplayModeSetting() {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text("界面模式", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        val displayPill = rememberTabIndicator()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(Cream)
                 .padding(4.dp)
+                .slidingPill(displayPill, mode, CardSurface, corner = 10.dp)
                 .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             DisplayMode.entries.forEach { option ->
                 val selected = mode == option
+                val labelColor by animatedTabColor(selected, AccentInk, Muted)
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .tabAnchor(displayPill, option)
                         .heightIn(min = 40.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) CardSurface else Color.Transparent)
                         .selectable(selected = selected, role = Role.RadioButton) {
                             mode = option
                             val activity = context.findActivity()
@@ -2188,7 +2283,7 @@ private fun DisplayModeSetting() {
                 ) {
                     Text(
                         text = option.label,
-                        color = if (selected) AccentInk else Muted,
+                        color = labelColor,
                         fontSize = 13.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     )
@@ -2224,6 +2319,7 @@ private fun NavBarStyleSetting(selected: NavBarStyle, onSelect: (NavBarStyle) ->
         ) {
             NavBarStyle.entries.forEach { style ->
                 val isSelected = style == selected
+                val labelColor by animatedTabColor(isSelected, Ink, Muted)
                 Box(
                     Modifier
                         .weight(1f)
@@ -2236,7 +2332,7 @@ private fun NavBarStyleSetting(selected: NavBarStyle, onSelect: (NavBarStyle) ->
                 ) {
                     Text(
                         text = style.label,
-                        color = if (isSelected) Ink else Muted,
+                        color = labelColor,
                         fontSize = 14.sp,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                     )

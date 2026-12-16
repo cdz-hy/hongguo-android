@@ -1,6 +1,8 @@
 package com.hongguo.android
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,7 +83,7 @@ internal fun RankScreen(state: HongguoUiState, model: HongguoViewModel) {
                 state = state,
                 model = model,
                 listState = listState,
-                modifier = Modifier.fillMaxSize().then(if (isWideLayout()) Modifier.widthIn(max = 780.dp) else Modifier),
+                modifier = Modifier.then(if (isWideLayout()) Modifier.widthIn(max = 780.dp) else Modifier).fillMaxSize(),
             )
         }
     }
@@ -89,13 +92,14 @@ internal fun RankScreen(state: HongguoUiState, model: HongguoViewModel) {
 @Composable
 private fun RankHeroHeader(state: HongguoUiState, model: HongguoViewModel) {
     val boards = RankBoard.entries
+    val ink = LocalHongguoPalette.current.heroInk
     EditorialHeroHeader(
         onBack = model::closeRank,
         backTag = "rank_back",
         centerContent = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("红果热播榜单", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Black)
-                Text("每日实时更新 · 发现当下最火", color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp)
+                Text("红果热播榜单", color = ink, fontSize = 17.sp, fontWeight = FontWeight.Black)
+                Text("每日实时更新 · 发现当下最火", color = ink.copy(alpha = 0.78f), fontSize = 11.sp)
             }
         },
         bottomContent = {
@@ -127,11 +131,18 @@ private fun RankHeroHeader(state: HongguoUiState, model: HongguoViewModel) {
 
 @Composable
 private fun RankBoardPill(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
-    val selectedText = Color(0xFFA8321B)
+    val palette = LocalHongguoPalette.current
+    val inactiveInk = palette.heroInk.copy(alpha = if (palette.isDark) 0.80f else 0.92f)
+    val bg by animateColorAsState(if (selected) palette.heroSelection else palette.heroControl, tween(180), label = "rank_pill_bg_$tag")
+    val ink by animateColorAsState(if (selected) palette.heroSelectionInk else inactiveInk, tween(180), label = "rank_pill_ink_$tag")
+    val targetBorder = if (selected) palette.heroSelectionBorder ?: Color.Transparent else Color.Transparent
+    val border by animateColorAsState(targetBorder, tween(180), label = "rank_pill_border_$tag")
     Box(
         modifier = Modifier
+            .revealSelectedHomeFeed(selected)
             .clip(CircleShape)
-            .background(if (selected) Color.White else Color.White.copy(alpha = 0.16f))
+            .background(bg)
+            .then(if (border.alpha > 0.01f) Modifier.border(1.dp, border, CircleShape) else Modifier)
             .clickable(role = Role.Tab, onClick = onClick)
             .semantics { this.selected = selected }
             .heightIn(min = 34.dp)
@@ -141,7 +152,7 @@ private fun RankBoardPill(label: String, selected: Boolean, tag: String, onClick
     ) {
         Text(
             text = label,
-            color = if (selected) selectedText else Color.White.copy(alpha = 0.92f),
+            color = ink,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
@@ -219,6 +230,9 @@ private fun RankList(state: HongguoUiState, model: HongguoViewModel, listState: 
             state.actorRankSelected && state.actorRankEntries.isEmpty() -> item {
                 EmptyPrompt("暂无演员榜数据", "请稍后再来看看。")
             }
+            !state.actorRankSelected && state.rankPage > 0 && state.rankEntries.isEmpty() -> item {
+                EmptyPrompt("暂无榜单数据", "请稍后再来看看。")
+            }
         }
     }
 }
@@ -267,7 +281,7 @@ private fun DramaTopThreePodium(topThree: List<RankEntry>, onOpen: (RankEntry) -
                             .background(medal)
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                     ) {
-                        Text("TOP $rank", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                        Text("TOP $rank", color = editorialRankMedalOnColor(), fontSize = 10.sp, fontWeight = FontWeight.Black)
                     }
                     if (entry.heat.isNotBlank()) {
                         Text(
@@ -332,7 +346,7 @@ private fun ActorTopThreePodium(topThree: List<ActorRankEntry>, onSearch: (Actor
                             .background(medal)
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     ) {
-                        Text("TOP $rank", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                        Text("TOP $rank", color = editorialRankMedalOnColor(), fontSize = 10.sp, fontWeight = FontWeight.Black)
                     }
                     Box(
                         modifier = Modifier
@@ -459,7 +473,7 @@ private fun RankRow(entry: RankEntry, onOpen: () -> Unit) {
         ) {
             Text(
                 text = if (entry.rank > 0) entry.rank.toString() else "–",
-                modifier = Modifier.width(26.dp),
+                modifier = Modifier.widthIn(min = 26.dp),
                 color = if (entry.rank in 1..3) editorialRankMedalColor(entry.rank) else Muted,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Black,
@@ -492,6 +506,7 @@ private fun RankRow(entry: RankEntry, onOpen: () -> Unit) {
                     if (entry.heat.isNotBlank()) {
                         Row(
                             modifier = Modifier
+                                .weight(1f, fill = false)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(SoftOrange)
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
@@ -499,7 +514,14 @@ private fun RankRow(entry: RankEntry, onOpen: () -> Unit) {
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Icon(AppIcons.Fire, contentDescription = null, tint = AccentText, modifier = Modifier.size(12.dp))
-                            Text(entry.heat, color = AccentText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text(
+                                entry.heat,
+                                color = AccentText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                     if (entry.episodeCount > 0) {

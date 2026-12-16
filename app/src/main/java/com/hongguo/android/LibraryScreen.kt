@@ -1,7 +1,11 @@
 package com.hongguo.android
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,15 +23,21 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,8 +46,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,24 +58,27 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hongguo.account.AccountState
 import com.hongguo.account.AccountViewModel
 import com.hongguo.download.DownloadViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun LibraryScreen(state: HongguoUiState, model: HongguoViewModel, accountModel: AccountViewModel) {
     CinemaChaseScreen(state = state, model = model, accountModel = accountModel, rootTag = "library_screen")
 }
 
-/** 三套手机主题共用的收藏和观看历史页。 */
+/** 三套手机主题共用的片单频道。 */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CinemaChaseScreen(
     state: HongguoUiState,
@@ -70,113 +86,265 @@ internal fun CinemaChaseScreen(
     accountModel: AccountViewModel,
     rootTag: String = "library_screen",
 ) {
-    val history = state.tab == AppTab.HISTORY
-    val offline = state.tab == AppTab.OFFLINE_CACHE
-    val favoritesTab = !history && !offline
+    val activeTab = state.tab.takeIf { it.isLibrary } ?: state.libraryTabOrder.defaultTab
+    val history = activeTab == AppTab.HISTORY
     val downloadModel: DownloadViewModel = viewModel()
     val kind = if (history) "history" else "favorites"
-    val activeEntries = if (history) state.history else state.chaseFavorites.map { it.entry }
-    val canManage = activeEntries.isNotEmpty() || (!history && state.history.isNotEmpty())
+    val order = state.libraryTabOrder
+    val canManage = when (activeTab) {
+        AppTab.FAVORITES -> state.chaseFavorites.isNotEmpty()
+        AppTab.HISTORY -> state.history.isNotEmpty()
+        AppTab.FOLLOWING -> state.following.isNotEmpty()
+        else -> false
+    }
+    var chooser by remember(state.historyOwnerId) { mutableStateOf<DramaCard?>(null) }
+    chooser?.let { card -> LibraryEpisodeSheet(card, state, model) { chooser = null } }
 
-    var managing by rememberSaveable(state.tab, state.historyOwnerId) { mutableStateOf(false) }
+    var managing by rememberSaveable(activeTab, state.historyOwnerId) { mutableStateOf(false) }
+    var cacheSelecting by remember(activeTab) { mutableStateOf(false) }
     var confirmClear by rememberSaveable(kind, state.historyOwnerId) { mutableStateOf(false) }
+    var showTabOrderSheet by rememberSaveable { mutableStateOf(false) }
     val account by accountModel.state.collectAsStateWithLifecycle()
     val owner = accountModel.ownerKey
-    var accountAction by rememberSaveable(state.tab) { mutableStateOf<Pair<String, String>?>(null) }
+    var accountAction by rememberSaveable(activeTab) { mutableStateOf<Pair<String, String>?>(null) }
     LaunchedEffect(canManage) { if (!canManage) managing = false }
     LaunchedEffect(owner) {
         if (owner != null && accountAction?.first != owner) accountAction = null
     }
-    LaunchedEffect(history, owner) {
-        if (!history && !offline) model.backfillPlaceholderFavoritesIfNeeded()
+    LaunchedEffect(activeTab, owner) {
+        if (activeTab == AppTab.FAVORITES || activeTab == AppTab.OVERVIEW) model.backfillPlaceholderFavoritesIfNeeded()
+    }
+    if (state.followingReady && (activeTab == AppTab.OVERVIEW || activeTab == AppTab.FOLLOWING)) {
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.refreshFollowing() }
+        LaunchedEffect(activeTab, state.historyOwnerId) { model.refreshFollowing() }
     }
 
-    val historyById = state.history.associateBy { it.card.id }
+    val pagerState = rememberPagerState(
+        initialPage = order.indexOf(activeTab),
+        pageCount = { order.tabs.size },
+    )
+    val scope = rememberCoroutineScope()
+    var appliedOrder by remember { mutableStateOf(order) }
+    var lastSyncedTab by remember { mutableStateOf(activeTab) }
+    val latestActiveTab by rememberUpdatedState(activeTab)
+    val latestOrder by rememberUpdatedState(order)
+    val latestAppliedOrder by rememberUpdatedState(appliedOrder)
+
+    LaunchedEffect(activeTab, order) {
+        lastSyncedTab = activeTab
+        val targetPage = order.indexOf(activeTab)
+        if (appliedOrder != order) {
+            if (pagerState.currentPage != targetPage || pagerState.currentPageOffsetFraction != 0f) {
+                pagerState.scrollToPage(targetPage)
+            }
+            appliedOrder = order
+        } else if (pagerState.currentPage != targetPage || pagerState.currentPageOffsetFraction != 0f) {
+            pagerState.animateScrollToPage(
+                page = targetPage,
+                animationSpec = ChannelScrollSpec,
+            )
+        }
+    }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
+            .collect { (settled, scrolling) ->
+                if (scrolling || appliedOrder != latestOrder) return@collect
+                val expectedPage = latestOrder.indexOf(latestActiveTab)
+                if (settled != expectedPage && latestActiveTab == lastSyncedTab) {
+                    val swipedTab = latestOrder.tabAt(settled)
+                    lastSyncedTab = swipedTab
+                    model.selectTab(swipedTab)
+                }
+            }
+    }
+
+    val pagerPosition = {
+        when {
+            latestAppliedOrder != latestOrder -> latestOrder.indexOf(latestActiveTab).toFloat()
+            // The pager can retain a one-pixel offset after settling. Finish on the exact label size.
+            !pagerState.isScrollInProgress -> pagerState.currentPage.toFloat()
+            else -> (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                .coerceIn(0f, latestOrder.tabs.lastIndex.toFloat())
+        }
+    }
+
+    val historyById = remember(state.history) { state.history.associateBy { it.card.id } }
     val wide = isWideLayout()
     val columns = if (wide) 6 else 3
+    val hasUpdates = remember(state.following) { state.following.any { it.newEpisodeCount > 0 } }
+    val favoritesListState = rememberLazyListState()
+    val historyListState = rememberLazyListState()
 
     Column(Modifier.fillMaxSize().testTag(rootTag)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 8.dp, top = if (wide) 0.dp else 8.dp, bottom = if (wide) 4.dp else 6.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
+                .padding(start = 16.dp, end = 8.dp, top = if (wide) 0.dp else 8.dp, bottom = if (wide) 4.dp else 6.dp)
+                .heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            val chaseColor by animatedTabColor(favoritesTab, Ink, Muted)
-            val historyColor by animatedTabColor(history, Ink, Muted)
-            val offlineColor by animatedTabColor(offline, Ink, Muted)
-
-            Text(
-                text = "收藏",
-                color = chaseColor,
-                fontSize = animatedTabSize(favoritesTab, 24.sp, 15.sp),
-                fontWeight = if (favoritesTab) FontWeight.Black else FontWeight.Medium,
-                modifier = Modifier
-                    .quietSelectable(favoritesTab) { model.selectTab(AppTab.FAVORITES) }
-                    .heightIn(min = 44.dp)
-                    .wrapContentHeight(Alignment.Bottom)
-                    .testTag("library_favorites"),
-            )
-            Text(
-                text = "历史",
-                color = historyColor,
-                fontSize = animatedTabSize(history, 24.sp, 15.sp),
-                fontWeight = if (history) FontWeight.Black else FontWeight.Medium,
-                modifier = Modifier
-                    .quietSelectable(history) { model.selectTab(AppTab.HISTORY) }
-                    .heightIn(min = 44.dp)
-                    .wrapContentHeight(Alignment.Bottom)
-                    .testTag("library_history"),
-            )
-            Text(
-                text = "缓存",
-                color = offlineColor,
-                fontSize = animatedTabSize(offline, 24.sp, 15.sp),
-                fontWeight = if (offline) FontWeight.Black else FontWeight.Medium,
-                modifier = Modifier
-                    .quietSelectable(offline) { model.selectTab(AppTab.OFFLINE_CACHE) }
-                    .heightIn(min = 44.dp)
-                    .wrapContentHeight(Alignment.Bottom)
-                    .testTag("library_offline"),
-            )
-            Spacer(Modifier.weight(1f))
-
-            if (managing && history && activeEntries.isNotEmpty()) {
-                TextButton(
-                    onClick = { confirmClear = true },
-                    modifier = Modifier.testTag("clear_$kind"),
-                ) {
-                    Text("清空", color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            ChannelTabs(
+                channels = order.tabs,
+                selectedIndex = order.indexOf(activeTab),
+                position = pagerPosition,
+                label = { it.channelLabel },
+                tag = { "library_${it.name.lowercase()}" },
+                modifier = Modifier.weight(1f),
+                updatedChannel = AppTab.FOLLOWING.takeIf { hasUpdates },
+            ) { tab ->
+                val index = order.indexOf(tab)
+                if (activeTab != tab) {
+                    model.selectTab(tab)
+                } else if (pagerState.currentPage != index || pagerState.currentPageOffsetFraction != 0f) {
+                    scope.launch { pagerState.animateScrollToPage(index, animationSpec = ChannelScrollSpec) }
                 }
             }
-            if (canManage && !offline) {
-                TextButton(
-                    onClick = { managing = !managing },
-                    modifier = Modifier.testTag("library_manage"),
-                ) {
-                    Text(
-                        text = if (managing) "完成" else "管理",
-                        color = if (managing) AccentInk else Muted,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!managing && (activeTab != AppTab.FOLLOWING || !canManage)) {
+                    IconButton(
+                        onClick = { showTabOrderSheet = true },
+                        modifier = Modifier.size(44.dp).testTag("library_tab_order"),
+                    ) {
+                        Icon(AppIcons.SwapVert, "频道排序", tint = Ink, modifier = Modifier.size(21.dp))
+                    }
+                }
+                if (managing && history && state.history.isNotEmpty()) {
+                    TextButton(
+                        onClick = { confirmClear = true },
+                        modifier = Modifier.width(48.dp).testTag("clear_$kind"),
+                    ) {
+                        Text("清空", color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (canManage) {
+                    TextButton(
+                        onClick = { managing = !managing },
+                        contentPadding = PaddingValues(horizontal = 5.dp),
+                        modifier = Modifier.width(48.dp).testTag("library_manage"),
+                    ) {
+                        Text(
+                            text = if (managing) "完成" else if (activeTab == AppTab.FOLLOWING) "编辑" else "管理",
+                            color = if (managing) AccentInk else Muted,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (activeTab == AppTab.FOLLOWING || activeTab == AppTab.OVERVIEW) {
+            state.followingError?.let { error ->
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    AccountNotice(error, "重试", onAction = { model.refreshFollowing(force = true) }, tag = "following_error")
+                }
+            }
+        }
+        HorizontalPager(
+            userScrollEnabled = !managing && !(activeTab == AppTab.OFFLINE_CACHE && cacheSelecting),
+            state = pagerState,
+            key = { page -> order.tabAt(page) },
+            beyondViewportPageCount = 0,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .testTag("library_pager"),
+        ) { page ->
+            val pageTab = order.tabAt(page)
+            val pageHistory = pageTab == AppTab.HISTORY
+            when (pageTab) {
+                AppTab.OVERVIEW -> LibraryOverview(state, model, onEpisodes = { chooser = it })
+                AppTab.FOLLOWING -> Box(Modifier.fillMaxSize()) {
+                    val undo = remember(state.historyOwnerId) { SnackbarHostState() }
+                    val pageScope = rememberCoroutineScope()
+                    FollowingScreen(
+                        entries = state.following, history = state.history,
+                        editing = managing && pageTab == activeTab,
+                        onEditingChange = { managing = it },
+                        onOpen = model::playFromLibrary, onEpisodes = { chooser = it },
+                        onRemove = { ids ->
+                            val removed = state.following.filter { it.card.id in ids }
+                            model.removeFollowing(ids)
+                            pageScope.launch {
+                                undo.currentSnackbarData?.dismiss()
+                                val result = undo.showSnackbar("已取消追更 ${removed.size} 部剧", "撤销", duration = SnackbarDuration.Short)
+                                if (result == SnackbarResult.ActionPerformed) model.restoreFollowing(state.historyOwnerId, removed)
+                            }
+                        },
+                        refreshing = state.followingRefreshing,
+                        onRefresh = { model.refreshFollowing(force = true) },
+                    )
+                    SnackbarHost(undo, Modifier.align(Alignment.BottomCenter).padding(bottom = LocalNavClearance.current))
+                }
+                AppTab.OFFLINE_CACHE -> Box(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                    // The floating capsule sits over the page here, so the list itself must end above it.
+                    OfflineCacheTabContent(
+                        model = model,
+                        downloads = downloadModel,
+                        modifier = Modifier.fillMaxSize(),
+                        bottomPadding = 28.dp + LocalNavClearance.current,
+                        isActiveTab = pageTab == activeTab,
+                        onSelectingChange = { cacheSelecting = it },
                     )
                 }
-            }
-        }
-
-        if (offline) {
-            Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp)) {
-                // The floating capsule sits over the page here, so the list itself must end above it.
-                OfflineCacheTabContent(
-                    model, downloadModel, Modifier.fillMaxSize(),
-                    bottomPadding = 28.dp + LocalNavClearance.current,
+                else -> CinemaChasePage(
+                    state = state,
+                    model = model,
+                    account = account,
+                    accountModel = accountModel,
+                    owner = owner,
+                    history = pageHistory,
+                    managing = managing && pageTab == activeTab,
+                    columns = columns,
+                    historyById = historyById,
+                    listState = if (pageHistory) historyListState else favoritesListState,
+                    accountAction = if (pageHistory) null else accountAction,
+                    onAccountAction = { accountAction = it },
+                    onConfirmClearFavorites = { confirmClear = true },
                 )
             }
-            return@Column
         }
-        val itemPrefix = if (history) "history" else "favorite"
-        val error = state.libraryError ?: if (history) state.historyError else state.chaseFavoritesError
+    }
+
+    if (confirmClear) LocalClearDialog(history, model) { confirmClear = false }
+    if (showTabOrderSheet) {
+        LibraryTabOrderSheet(
+            current = order,
+            onDismiss = { showTabOrderSheet = false },
+            onSelect = { nextOrder ->
+                showTabOrderSheet = false
+                if (nextOrder != order) {
+                    model.setLibraryTabOrder(nextOrder)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun CinemaChasePage(
+    state: HongguoUiState,
+    model: HongguoViewModel,
+    account: AccountState,
+    accountModel: AccountViewModel,
+    owner: String?,
+    history: Boolean,
+    managing: Boolean,
+    columns: Int,
+    historyById: Map<String, LibraryEntry>,
+    listState: LazyListState,
+    accountAction: Pair<String, String>?,
+    onAccountAction: (Pair<String, String>?) -> Unit,
+    onConfirmClearFavorites: () -> Unit,
+) {
+    val kind = if (history) "history" else "favorites"
+    val itemPrefix = if (history) "history" else "favorite"
+    val activeEntries = if (history) state.history else state.chaseFavorites.map { it.entry }
+    val followingById = remember(state.following) { state.following.associateBy { it.card.id } }
+    val error = state.libraryError ?: if (history) state.historyError else state.chaseFavoritesError
+
+    Column(Modifier.fillMaxSize()) {
         accountAction?.takeIf { owner == null || it.first == owner }?.let { (_, id) ->
             val busy = id in account.favoriteBusyIds
             val uncertain = id in account.favoriteUncertainIds
@@ -185,7 +353,7 @@ internal fun CinemaChaseScreen(
                 uncertain -> account.message ?: "本次收藏变更尚未确认。"
                 else -> account.message
             }
-            if (message != null) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            if (message != null) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                 AccountNotice(message, when {
                     busy -> null
                     uncertain -> "核对状态"
@@ -194,13 +362,14 @@ internal fun CinemaChaseScreen(
                     if (uncertain) {
                         if (owner != null && owner == accountModel.ownerKey) accountModel.resolveFavorite(id)
                     } else {
-                        accountAction = null
+                        onAccountAction(null)
                         accountModel.consumeMessage()
                     }
                 }, enabled = !busy && (!uncertain || owner != null), tag = "chase_favorite_feedback")
             }
         }
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
@@ -212,25 +381,6 @@ internal fun CinemaChaseScreen(
                 item(key = "storage_error") {
                     Box(Modifier.padding(horizontal = 16.dp)) {
                         FailurePanel(error, model::reloadLibrary, "${kind}_storage_retry")
-                    }
-                }
-            }
-
-            // Wide Theater Resume Carousel on the 追剧 tab
-            if (!history && state.history.isNotEmpty()) {
-                item(key = "resume_carousel") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        items(state.history.take(8), key = { "resume_${it.card.id}" }) { entry ->
-                            TheaterResumeCard(
-                                entry = entry,
-                                managing = managing,
-                                onOpen = { model.openLibrary(entry) },
-                                onRemove = { model.removeHistory(entry.card.id) },
-                            )
-                        }
                     }
                 }
             }
@@ -253,7 +403,7 @@ internal fun CinemaChaseScreen(
                     if (managing && history) {
                         Text("从本设备移除", color = AccentInk, fontSize = 11.sp)
                     } else if (managing && state.historyOwnerId == null && state.favorites.isNotEmpty()) {
-                        TextButton(onClick = { confirmClear = true }, modifier = Modifier.testTag("clear_favorites")) {
+                        TextButton(onClick = onConfirmClearFavorites, modifier = Modifier.testTag("clear_favorites")) {
                             Text("清空", color = AccentInk, fontSize = 12.sp)
                         }
                     }
@@ -265,36 +415,6 @@ internal fun CinemaChaseScreen(
                     if (!history && account.busy && state.historyOwnerId != null) {
                         Box(Modifier.padding(horizontal = 16.dp)) {
                             AccountNotice("正在同步收藏…", tag = "chase_favorites_loading")
-                        }
-                    } else if (!history && state.history.isNotEmpty()) {
-                        // Compact refined card when user already has continue-watching items above
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = CardSurface,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .border(1.dp, Line, RoundedCornerShape(18.dp)),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(SoftOrange),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(AppIcons.Star, null, Modifier.size(20.dp), tint = AccentInk)
-                                }
-                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text("还没有收藏的剧集", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                    Text("在短剧详情页点星标收藏，喜欢的故事会留在海报墙中。", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
-                                }
-                            }
                         }
                     } else {
                         Box(Modifier.padding(horizontal = 16.dp)) {
@@ -308,7 +428,7 @@ internal fun CinemaChaseScreen(
                 }
             }
 
-            // Three posters per row in portrait, six in landscape.
+            // History and favorites share a continuous poster grid, including across day boundaries.
             itemsIndexed(activeEntries.chunked(columns), key = { _, row -> "${kind}_row_${row.first().card.id}" }) { rowIndex, row ->
                 Row(
                     modifier = Modifier
@@ -319,25 +439,25 @@ internal fun CinemaChaseScreen(
                 ) {
                     row.forEachIndexed { column, entry ->
                         val index = rowIndex * columns + column
-                        val favorite = if (history) null else state.chaseFavorites[index]
-                        val progressEntry = if (history) entry else historyById[entry.card.id] ?: entry
+                        val follow = followingById[entry.card.id]
+                        val card = follow?.card ?: entry.card
+                        val progress = if (history) entry else historyById[card.id] ?: entry
                         CinemaPosterTile(
-                            entry = entry,
-                            progressEntry = progressEntry,
-                            isHistory = history,
+                            progressEntry = progress.copy(card = card),
+                            following = follow,
+                            history = history,
                             managing = managing,
-                            favorite = favorite,
                             itemTag = "${itemPrefix}_item_$index",
                             removeTag = "${itemPrefix}_remove_$index",
                             modifier = Modifier.weight(1f),
-                            onOpen = { model.openLibrary(entry) },
+                            onOpen = { if (history) model.playFromLibrary(card) else model.openLibrary(entry) },
                             onRemove = {
-                                if (favorite == null) {
-                                    model.removeHistory(entry.card.id)
+                                if (history) {
+                                    model.removeHistory(card.id)
                                 } else {
-                                    if (favorite.inAccount && owner != null) {
+                                    if (state.chaseFavorites[index].inAccount && owner != null) {
                                         accountModel.consumeMessage()
-                                        accountAction = owner to entry.card.id
+                                        onAccountAction(owner to card.id)
                                     }
                                     model.removeFavorite(entry.card)
                                 }
@@ -349,137 +469,36 @@ internal fun CinemaChaseScreen(
             }
         }
     }
-
-    if (confirmClear) LocalClearDialog(history, model) { confirmClear = false }
-}
-
-@Composable
-private fun TheaterResumeCard(
-    entry: LibraryEntry,
-    managing: Boolean,
-    onOpen: () -> Unit,
-    onRemove: () -> Unit,
-) {
-    val ep = entry.episodeIndex.coerceAtLeast(1)
-    val pct = if (entry.card.episodeCount > 0) {
-        ((ep.toFloat() / entry.card.episodeCount).coerceIn(0.01f, 1f) * 100).toInt()
-    } else null
-    val shape = RoundedCornerShape(20.dp)
-
-    Row(
-        modifier = Modifier
-            .width(264.dp)
-            .clip(shape)
-            .background(Color(0xFF2B1814))
-            .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
-            .testTag("chase_resume_${entry.card.id}")
-            .clickable(role = Role.Button, onClick = onOpen)
-            .padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Cover(entry.card.cover, entry.card.title, Modifier.width(80.dp).aspectRatio(DramaPosterRatio))
-        Column(
-            modifier = Modifier.weight(1f).heightIn(min = 112.dp).padding(vertical = 4.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.18f),
-                ) {
-                    Text(
-                        text = entry.completedCaption ?: "接着看 · 第 $ep 集",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                    )
-                }
-                if (managing) {
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.62f))
-                            .clickable(role = Role.Button, onClick = onRemove)
-                            .semantics { contentDescription = "从本设备移除《${entry.card.title}》的观看记录" },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(AppIcons.Close, null, Modifier.size(15.dp), tint = Color.White)
-                    }
-                } else if (pct != null) {
-                    Text(
-                        text = "$pct%",
-                        color = Color.White.copy(alpha = 0.82f),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = entry.card.title,
-                        color = Color.White,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(Orange),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(AppIcons.PlayFilled, null, Modifier.size(18.dp), tint = OnOrange)
-                    }
-                }
-                WatchProgress(
-                    entry = entry,
-                    track = Color.White.copy(alpha = 0.28f),
-                    fill = Color.White,
-                )
-            }
-        }
-    }
 }
 
 @Composable
 private fun CinemaPosterTile(
-    entry: LibraryEntry,
     progressEntry: LibraryEntry,
-    isHistory: Boolean,
+    following: FollowingEntry?,
+    history: Boolean,
     managing: Boolean,
-    favorite: ChaseFavorite?,
     itemTag: String,
     removeTag: String,
     modifier: Modifier,
     onOpen: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    val badgeText = progressEntry.completedCaption ?: when {
-        progressEntry.episodeIndex > 0 && entry.card.episodeCount > 0 ->
-            "看至 ${progressEntry.episodeIndex}/${entry.card.episodeCount} 集"
+    val card = progressEntry.card
+    val serial = following?.takeIf { it.serializing != false }
+    val badgeText = when {
+        serial?.isCaughtUp(progressEntry) == true -> "已追平"
+        !history && serial != null -> "更新至 ${card.episodeCount} 集"
+        else -> progressEntry.completedCaption
+    } ?: when {
+        progressEntry.episodeIndex > 0 && card.episodeCount > 0 ->
+            "看至 ${progressEntry.episodeIndex}/${card.episodeCount} 集"
         progressEntry.episodeIndex > 0 ->
             "第 ${progressEntry.episodeIndex} 集 · ${libraryPositionLabel(progressEntry.positionMs)}"
-        entry.card.episodeCount > 0 ->
-            "全 ${entry.card.episodeCount} 集"
+        card.episodeCount > 0 ->
+            "全 ${card.episodeCount} 集"
         else -> "查看剧集"
     }
-    val showBar = isHistory || progressEntry.episodeIndex > 0
+    val showBar = history || progressEntry.episodeIndex > 0
 
     Column(
         modifier = modifier
@@ -494,7 +513,7 @@ private fun CinemaPosterTile(
                 .clip(RoundedCornerShape(16.dp))
                 .background(Cream),
         ) {
-            Cover(entry.card.cover, entry.card.title, Modifier.fillMaxSize())
+            Cover(card.cover, card.title, Modifier.fillMaxSize())
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -527,18 +546,21 @@ private fun CinemaPosterTile(
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
-            if (managing) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = managing,
+                enter = fadeIn(tween(160)) + scaleIn(tween(180), initialScale = 0.72f),
+                exit = fadeOut(tween(130)) + scaleOut(tween(140), targetScale = 0.72f),
+                modifier = Modifier.align(Alignment.TopEnd),
+            ) {
                 RemoveBadge(
-                    description = if (isHistory) "从本设备移除《${entry.card.title}》的观看记录" else "取消收藏《${entry.card.title}》",
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .testTag(removeTag),
+                    description = if (history) "从本设备移除《${card.title}》的观看记录" else "取消收藏《${card.title}》",
+                    modifier = Modifier.testTag(removeTag),
                     onClick = onRemove,
                 )
             }
         }
         Text(
-            text = entry.card.title,
+            text = card.title,
             color = Ink,
             fontSize = 13.sp,
             lineHeight = 18.sp,
@@ -638,11 +660,18 @@ internal fun LocalLibraryList(
                         showProgress = history,
                         onOpen = { model.openLibrary(entry) },
                         badge = {
-                            if (managing) RemoveBadge(
-                                if (history) "从本设备移除《${entry.card.title}》的观看记录" else "取消收藏${entry.card.title}",
-                                Modifier.align(Alignment.TopEnd).testTag("${itemPrefix}_remove_$index"),
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = managing,
+                                enter = fadeIn(tween(160)) + scaleIn(tween(180), initialScale = 0.72f),
+                                exit = fadeOut(tween(130)) + scaleOut(tween(140), targetScale = 0.72f),
+                                modifier = Modifier.align(Alignment.TopEnd),
                             ) {
-                                if (history) model.removeHistory(entry.card.id) else model.removeFavorite(entry.card)
+                                RemoveBadge(
+                                    if (history) "从本设备移除《${entry.card.title}》的观看记录" else "取消收藏${entry.card.title}",
+                                    Modifier.testTag("${itemPrefix}_remove_$index"),
+                                ) {
+                                    if (history) model.removeHistory(entry.card.id) else model.removeFavorite(entry.card)
+                                }
                             }
                         },
                     )

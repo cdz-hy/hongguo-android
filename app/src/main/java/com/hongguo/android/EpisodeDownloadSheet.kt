@@ -1,5 +1,7 @@
 package com.hongguo.android
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,22 +16,34 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -47,6 +61,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
@@ -59,6 +74,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -113,9 +129,14 @@ internal fun DownloadSheetHost(
     val state by downloads.state.collectAsStateWithLifecycle()
     var loaded by remember(card.id) { mutableStateOf(detail) }
     var error by remember(card.id) { mutableStateOf<String?>(null) }
-    LaunchedEffect(card.id, detail) {
-        if (detail != null) loaded = detail
+    var retryTick by remember(card.id) { mutableIntStateOf(0) }
+    LaunchedEffect(card.id, detail, retryTick) {
+        if (detail != null) {
+            loaded = detail
+            error = null
+        }
         if (loaded == null) {
+            error = null
             try {
                 loaded = model.loadDetailForDownload(card)
             } catch (cancelled: CancellationException) {
@@ -131,8 +152,20 @@ internal fun DownloadSheetHost(
         val ready = loaded
         when {
             ready != null -> EpisodeDownloadPicker(card, ready, currentEpisodeIndex, state, downloads, onDismiss)
-            error != null -> Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
-                Text(error.orEmpty(), color = Muted, fontSize = 14.sp)
+            error != null -> Column(
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(error.orEmpty(), color = Muted, fontSize = 14.sp, textAlign = TextAlign.Center)
+                Button(
+                    onClick = { retryTick++ },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = OnOrange),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                ) {
+                    Text("重试", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
             else -> Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Orange, strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
@@ -152,9 +185,9 @@ private fun EpisodeDownloadPicker(
 ) {
     val episodes = detail.episodes
     val ids = remember(episodes) { episodes.map { it.id } }
-    var quality by remember { mutableStateOf(normalizeQualityToken(state.settings.defaultQuality)) }
+    var quality by rememberSaveable(detail.id) { mutableStateOf(normalizeQualityToken(state.settings.defaultQuality)) }
     var selected by remember(detail.id) { mutableStateOf<Set<String>>(emptySet()) }
-    var mode by remember { mutableStateOf(PickerSelectionMode.TAP) }
+    var mode by rememberSaveable(detail.id) { mutableStateOf(PickerSelectionMode.TAP) }
     var endpointStart by remember { mutableIntStateOf(-1) }
     var showRange by remember { mutableStateOf(false) }
 
@@ -276,12 +309,7 @@ private fun EpisodeDownloadPicker(
         }
     }
     val wide = isWideLayout()
-
-    Column(
-        Modifier.fillMaxWidth().fillMaxHeight(0.9f).navigationBarsPadding().padding(horizontal = 16.dp)
-            .testTag("episode_download_sheet"),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    val controlsSection: @Composable () -> Unit = {
         // 1. Compact header: drama title + cached ratio
         Row(
             Modifier.fillMaxWidth(),
@@ -306,6 +334,7 @@ private fun EpisodeDownloadPicker(
         }
 
         // 2. Quality segmented selector
+        val qualityIndicator = rememberTabIndicator()
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -317,14 +346,16 @@ private fun EpisodeDownloadPicker(
                     .weight(1f)
                     .clip(RoundedCornerShape(12.dp))
                     .background(Cream)
-                    .padding(3.dp),
+                    .padding(3.dp)
+                    .slidingPill(qualityIndicator, quality, CardSurface, corner = 9.dp, border = AccentBorder)
+                    .selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 QualityChoices.forEach { (key, label) ->
                     SegmentedChoice(
                         label = label,
                         selected = quality == key,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).tabAnchor(qualityIndicator, key),
                         onClick = { quality = key },
                     )
                 }
@@ -332,6 +363,7 @@ private fun EpisodeDownloadPicker(
         }
 
         // 3. Selection mode segmented control + concise one-line guide
+        val modeIndicator = rememberTabIndicator()
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -344,14 +376,16 @@ private fun EpisodeDownloadPicker(
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Cream)
-                        .padding(3.dp),
+                        .padding(3.dp)
+                        .slidingPill(modeIndicator, mode, CardSurface, corner = 9.dp, border = AccentBorder)
+                        .selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     PickerSelectionMode.entries.forEach { entry ->
                         SegmentedChoice(
                             label = entry.label,
                             selected = mode == entry,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).tabAnchor(modeIndicator, entry),
                             onClick = {
                                 mode = entry
                                 endpointStart = -1
@@ -434,19 +468,23 @@ private fun EpisodeDownloadPicker(
             ) {
                 segments.forEachIndexed { segIdx, (startIdx, fromNum, toNum) ->
                     val current = segIdx == activeSegment
+                    val segBg by animateColorAsState(if (current) SoftOrange else Color.Transparent, tween(160), label = "seg_bg_$segIdx")
+                    val segBorder by animateColorAsState(if (current) AccentBorder else Line, tween(160), label = "seg_border_$segIdx")
+                    val segInk by animateColorAsState(if (current) AccentInk else Muted, tween(160), label = "seg_ink_$segIdx")
                     Surface(
                         shape = CircleShape,
-                        color = if (current) SoftOrange else Color.Transparent,
+                        color = segBg,
                         modifier = Modifier
+                            .revealSelectedHomeFeed(current)
                             .clip(CircleShape)
-                            .border(1.dp, if (current) AccentBorder else Line, CircleShape)
+                            .border(1.dp, segBorder, CircleShape)
                             .clickable {
                                 coroutineScope.launch { gridState.animateScrollToItem(startIdx) }
                             },
                     ) {
                         Text(
                             text = "$fromNum-$toNum",
-                            color = if (current) AccentInk else Muted,
+                            color = segInk,
                             fontSize = 11.sp,
                             fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -455,16 +493,17 @@ private fun EpisodeDownloadPicker(
                 }
             }
         }
+    }
 
-        // 6. Episode grid (5 columns on phone for clean 5/10-aligned rows)
+    val gridSection: @Composable (Modifier) -> Unit = { gridModifier ->
         LazyVerticalGrid(
             state = gridState,
-            columns = if (wide) GridCells.Adaptive(58.dp) else GridCells.Fixed(5),
+            columns = if (wide) GridCells.Adaptive(54.dp) else GridCells.Fixed(5),
             userScrollEnabled = !quickMode && !dragging,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(bottom = 8.dp),
-            modifier = Modifier.weight(1f).fillMaxWidth().onSizeChanged { gridHeight = it.height }
+            modifier = gridModifier.fillMaxWidth().onSizeChanged { gridHeight = it.height }
                 .pointerInput(quickMode, selectable) {
                     if (quickMode) {
                         detectDragGestures(
@@ -503,8 +542,9 @@ private fun EpisodeDownloadPicker(
                 )
             }
         }
+    }
 
-        // 7. Bottom summary & confirm bar
+    val confirmBar: @Composable () -> Unit = {
         Surface(
             color = CardSurface,
             shape = RoundedCornerShape(18.dp),
@@ -535,9 +575,11 @@ private fun EpisodeDownloadPicker(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                val ctaBg by animateColorAsState(if (chosen.isEmpty()) Cream else Orange, tween(180), label = "dl_cta_bg")
+                val ctaInk by animateColorAsState(if (chosen.isEmpty()) Muted else OnOrange, tween(180), label = "dl_cta_ink")
                 Surface(
                     shape = CircleShape,
-                    color = if (chosen.isEmpty()) Cream else Orange,
+                    color = ctaBg,
                     modifier = Modifier.clip(CircleShape).testTag("episode_download_confirm")
                         .clickable(enabled = chosen.isNotEmpty()) {
                             downloads.enqueueEpisodes(card, detail, chosen, quality)
@@ -546,13 +588,52 @@ private fun EpisodeDownloadPicker(
                 ) {
                     Text(
                         text = "开始缓存",
-                        color = if (chosen.isEmpty()) Muted else OnOrange,
+                        color = ctaInk,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
                     )
                 }
             }
+        }
+    }
+
+    val safeHorizontal = WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal)
+    if (wide) {
+        // Two-pane landscape layout keeps the episode grid spacious even on 360dp-tall phones.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.92f)
+                .windowInsetsPadding(safeHorizontal)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .testTag("episode_download_sheet"),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(
+                Modifier.weight(0.45f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                controlsSection()
+            }
+            Column(
+                Modifier.weight(0.55f).fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                gridSection(Modifier.weight(1f))
+                confirmBar()
+            }
+        }
+    } else {
+        Column(
+            Modifier.fillMaxWidth().fillMaxHeight(0.9f).navigationBarsPadding().padding(horizontal = 16.dp)
+                .testTag("episode_download_sheet"),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            controlsSection()
+            gridSection(Modifier.weight(1f))
+            confirmBar()
         }
     }
 
@@ -581,18 +662,26 @@ private fun EpisodeCell(
     val shape = RoundedCornerShape(12.dp)
     val done = record?.status == DownloadTaskStatus.COMPLETED
     val busy = record != null && record.status != DownloadTaskStatus.COMPLETED && record.status.isQueuedOrActive
-    val bg = when {
-        selected -> Orange
-        done -> StatusOkSoft
-        busy -> StatusBlueSoft
-        else -> Cream
-    }
-    val fg = when {
-        selected -> OnOrange
-        done -> StatusOk
-        busy -> StatusBlue
-        else -> Ink
-    }
+    val bg by animateColorAsState(
+        targetValue = when {
+            selected -> Orange
+            done -> StatusOkSoft
+            busy -> StatusBlueSoft
+            else -> Cream
+        },
+        animationSpec = tween(140),
+        label = "ep_cell_bg",
+    )
+    val fg by animateColorAsState(
+        targetValue = when {
+            selected -> OnOrange
+            done -> StatusOk
+            busy -> StatusBlue
+            else -> Ink
+        },
+        animationSpec = tween(140),
+        label = "ep_cell_fg",
+    )
     Box(
         Modifier.aspectRatio(1f).clip(shape).background(bg)
             .then(
@@ -638,17 +727,16 @@ private fun SegmentedChoice(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(9.dp)
-    Surface(
-        shape = shape,
-        color = if (selected) CardSurface else Color.Transparent,
+    val labelColor by animatedTabColor(selected, AccentInk, Muted)
+    Box(
         modifier = modifier
             .clip(shape)
-            .then(if (selected) Modifier.border(1.dp, AccentBorder, shape) else Modifier)
-            .clickable(onClick = onClick),
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = if (selected) AccentInk else Muted,
+            color = labelColor,
             fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             textAlign = TextAlign.Center,
@@ -666,21 +754,33 @@ private fun QuickActionPill(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    val bg = when {
-        !enabled -> Cream.copy(alpha = 0.6f)
-        highlighted -> SoftOrange
-        else -> CardSurface
-    }
-    val borderColor = when {
-        !enabled -> Line.copy(alpha = 0.5f)
-        highlighted -> Orange
-        else -> Line
-    }
-    val textColor = when {
-        !enabled -> Muted.copy(alpha = 0.55f)
-        highlighted -> AccentInk
-        else -> Ink
-    }
+    val bg by animateColorAsState(
+        targetValue = when {
+            !enabled -> Cream.copy(alpha = 0.6f)
+            highlighted -> SoftOrange
+            else -> CardSurface
+        },
+        animationSpec = tween(160),
+        label = "quick_pill_bg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            !enabled -> Line.copy(alpha = 0.5f)
+            highlighted -> Orange
+            else -> Line
+        },
+        animationSpec = tween(160),
+        label = "quick_pill_border",
+    )
+    val textColor by animateColorAsState(
+        targetValue = when {
+            !enabled -> Muted.copy(alpha = 0.55f)
+            highlighted -> AccentInk
+            else -> Ink
+        },
+        animationSpec = tween(160),
+        label = "quick_pill_ink",
+    )
     Surface(
         shape = CircleShape,
         color = bg,

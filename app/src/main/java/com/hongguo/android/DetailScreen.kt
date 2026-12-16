@@ -1,6 +1,17 @@
 package com.hongguo.android
 
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +46,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,6 +60,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,11 +76,13 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +98,54 @@ import com.hongguo.account.AccountViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hongguo.download.DownloadTaskStatus
 import com.hongguo.download.DownloadViewModel
+
+internal fun DramaDetail.episodeCountLabel(fullPrefix: String = "共"): String =
+    if (serializing == true) {
+        val latest = episodes.lastOrNull()?.index?.takeIf { it > 0 } ?: episodes.size
+        "更新至 $latest 集"
+    } else "$fullPrefix ${episodes.size} 集"
+
+/** Shared by the detail page and both player pickers. Finished shows can still be unfollowed. */
+@Composable
+internal fun FollowSeriesButton(
+    detail: DramaDetail,
+    following: Boolean,
+    onToggle: () -> Unit,
+) {
+    var confirming by remember(detail.id, following) { mutableStateOf(false) }
+    val ink = if (following) Ink else AccentInk
+    Surface(
+        onClick = { if (following) confirming = true else onToggle() },
+        shape = CircleShape,
+        color = if (following) Cream else SoftOrange,
+        modifier = Modifier.testTag("follow_toggle").semantics {
+            contentDescription = if (following) "取消追更" else "追更"
+        },
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(if (following) AppIcons.Check else AppIcons.Add, null, Modifier.size(16.dp), tint = ink)
+            Text(if (following) "已追更" else "追更", color = ink, fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text("取消追更《${detail.title}》？") },
+            text = { Text("收藏和观看历史会保留。") },
+            confirmButton = {
+                TextButton(onClick = { confirming = false; onToggle() }, modifier = Modifier.testTag("unfollow_confirm")) {
+                    Text("取消追更")
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirming = false }) { Text("保留追更") } },
+        )
+    }
+}
 
 @Composable
 internal fun DetailScreen(state: HongguoUiState, model: HongguoViewModel, accountModel: AccountViewModel) {
@@ -129,6 +192,7 @@ private fun CinemaDetailContent(
     val title = detail?.title?.takeIf { it.isNotBlank() } ?: card.title
     val totalEpisodes = detail?.episodes?.size ?: card.episodeCount
     val favorite = state.chaseFavorites.any { it.entry.card.id == card.id }
+    val following = state.following.firstOrNull { it.card.id == card.id }
 
     var range by rememberSaveable(card.id) { mutableIntStateOf(-1) }
     var reverseOrder by rememberSaveable(card.id) { mutableStateOf(false) }
@@ -166,6 +230,7 @@ private fun CinemaDetailContent(
             detailEpisodes(
                 detail = detail,
                 episodePosition = state.episodePosition,
+                newAfter = following?.baseline,
                 range = range,
                 reverseOrder = reverseOrder,
                 downloadedEpisodeIds = downloadedEpisodeIds,
@@ -328,6 +393,7 @@ private fun CinemaDetailContent(
                                     ) {
                                         Text(
                                             text = when {
+                                                detail?.serializing == true -> detail.episodeCountLabel()
                                                 totalEpisodes > 0 -> "全 $totalEpisodes 集"
                                                 state.loadingDetail -> "正在读取剧集"
                                                 else -> "短剧详情"
@@ -365,7 +431,7 @@ private fun CinemaDetailContent(
 
                 // 2. Primary Action Row cleanly below the Hero
                 item(key = "title_and_actions") {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp),
@@ -382,6 +448,21 @@ private fun CinemaDetailContent(
                             activeDownloadCount = activeDownloadCount,
                             onDownload = { downloadOpen = true },
                         )
+                        if (state.followingReady && detail != null && (detail.serializing == true || following != null)) {
+                            val status = when (detail.serializing) {
+                                true -> listOf("连载中", detail.updateFrequency).filter { it.isNotBlank() }.joinToString(" · ")
+                                false -> "已完结"
+                                null -> "我的追更"
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().padding(top = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(status, color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                FollowSeriesButton(detail, following != null) { model.toggleFollowing(detail) }
+                            }
+                        }
                     }
                 }
 
@@ -545,12 +626,24 @@ private fun DetailActions(
             else -> "加入收藏"
         }
         // Single Unified Favorite Button
+        val favPop = remember(card.id) { Animatable(1f) }
+        var prevFavorite by remember(card.id) { mutableStateOf(favorite) }
+        LaunchedEffect(favorite) {
+            if (favorite && !prevFavorite) {
+                favPop.snapTo(0.78f)
+                favPop.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = 420f))
+            }
+            prevFavorite = favorite
+        }
+        val favBg by animateColorAsState(if (favorite) SoftOrange else CardSurface, tween(180), label = "detail_fav_bg")
+        val favBorder by animateColorAsState(if (favorite) AccentBorder else Line, tween(180), label = "detail_fav_border")
+        val favTint by animateColorAsState(if (favorite) AccentInk else Ink, tween(180), label = "detail_fav_tint")
         Surface(
             onClick = { model.toggleFavorite(card) },
             enabled = !busy,
             shape = RoundedCornerShape(14.dp),
-            color = if (favorite) SoftOrange else CardSurface,
-            border = BorderStroke(1.dp, if (favorite) AccentBorder else Line),
+            color = favBg,
+            border = BorderStroke(1.dp, favBorder),
             modifier = Modifier
                 .heightIn(min = 48.dp)
                 .testTag("favorite_toggle")
@@ -567,13 +660,13 @@ private fun DetailActions(
                     Icon(
                         imageVector = if (favorite) AppIcons.StarFilled else AppIcons.Star,
                         contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = if (favorite) AccentInk else Ink,
+                        modifier = Modifier.size(20.dp).graphicsLayer { scaleX = favPop.value; scaleY = favPop.value },
+                        tint = favTint,
                     )
                 }
                 Text(
                     text = if (uncertain) "核对" else if (favorite) "已收藏" else "收藏",
-                    color = if (favorite) AccentInk else Ink,
+                    color = favTint,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -587,11 +680,14 @@ private fun DetailActions(
             downloadedCount > 0 -> "已存$downloadedCount"
             else -> "缓存"
         }
+        val cacheBg by animateColorAsState(if (cacheHighlighted) SoftOrange else CardSurface, tween(180), label = "detail_dl_bg")
+        val cacheBorder by animateColorAsState(if (cacheHighlighted) AccentBorder else Line, tween(180), label = "detail_dl_border")
+        val cacheTint by animateColorAsState(if (cacheHighlighted) AccentInk else Ink, tween(180), label = "detail_dl_tint")
         Surface(
             onClick = onDownload,
             shape = RoundedCornerShape(14.dp),
-            color = if (cacheHighlighted) SoftOrange else CardSurface,
-            border = BorderStroke(1.dp, if (cacheHighlighted) AccentBorder else Line),
+            color = cacheBg,
+            border = BorderStroke(1.dp, cacheBorder),
             modifier = Modifier.heightIn(min = 48.dp).testTag("detail_download"),
         ) {
             Row(
@@ -603,11 +699,11 @@ private fun DetailActions(
                     if (downloadedCount > 0 && activeDownloadCount == 0) AppIcons.DownloadDone else AppIcons.Download,
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
-                    tint = if (cacheHighlighted) AccentInk else Ink,
+                    tint = cacheTint,
                 )
                 Text(
                     cacheLabel,
-                    color = if (cacheHighlighted) AccentInk else Ink,
+                    color = cacheTint,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -625,7 +721,12 @@ private fun DetailSummary(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -664,6 +765,7 @@ private fun DetailSummary(
 private fun LazyListScope.detailEpisodes(
     detail: DramaDetail,
     episodePosition: Int,
+    newAfter: Int?,
     range: Int,
     reverseOrder: Boolean,
     downloadedEpisodeIds: Set<String>,
@@ -678,6 +780,25 @@ private fun LazyListScope.detailEpisodes(
     else ranges.indexOfFirst { episodePosition in it }.coerceAtLeast(0)
 
     item(key = "episode_header") {
+        val rangeIndicator = rememberTabIndicator()
+        val rangeScroll = rememberScrollState()
+        val activeBounds = rangeIndicator.bounds[currentRange]
+        // Scroll only the horizontal range row so BringIntoView never jumps the outer detail LazyColumn.
+        LaunchedEffect(currentRange, ranges.size, activeBounds) {
+            if (ranges.size <= 1) return@LaunchedEffect
+            val (left, width) = activeBounds ?: return@LaunchedEffect
+            val viewport = rangeScroll.viewportSize
+            if (viewport <= 0) return@LaunchedEffect
+            val currentOffset = rangeScroll.value
+            val itemLeft = left.toInt()
+            val itemRight = (left + width).toInt()
+            val target = when {
+                itemLeft < currentOffset -> (itemLeft - 24).coerceAtLeast(0)
+                itemRight > currentOffset + viewport -> (itemRight - viewport + 24).coerceAtLeast(0)
+                else -> return@LaunchedEffect
+            }
+            rangeScroll.animateScrollTo(target)
+        }
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -685,19 +806,27 @@ private fun LazyListScope.detailEpisodes(
         ) {
             Text("选集", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             Row(
-                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rangeScroll)
+                    .then(
+                        if (ranges.size > 1) Modifier.slidingIndicator(rangeIndicator, currentRange, Orange, width = 18.dp, height = 2.5.dp, bottom = 3.dp)
+                        else Modifier,
+                    ),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (ranges.size > 1) {
                     ranges.forEachIndexed { i, indices ->
                         val selected = i == currentRange
+                        val tabColor by animatedTabColor(selected, AccentInk, Muted)
                         Text(
                             text = "${detail.episodes[indices.first()].index}-${detail.episodes[indices.last()].index}",
-                            color = if (selected) AccentInk else Muted,
+                            color = tabColor,
                             fontSize = 13.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             modifier = Modifier
+                                .tabAnchor(rangeIndicator, i)
                                 .quietSelectable(selected) { onRange(i) }
                                 .heightIn(min = 36.dp)
                                 .wrapContentHeight()
@@ -732,11 +861,13 @@ private fun LazyListScope.detailEpisodes(
             row.forEach { index ->
                 val selected = episodePosition == index
                 val cached = detail.episodes[index].id in downloadedEpisodeIds
+                val newEpisode = newAfter != null && detail.episodes[index].index > newAfter
                 Surface(
                     onClick = { onPlay(index) },
                     shape = RoundedCornerShape(10.dp),
                     color = if (selected) Orange else Cream,
-                    modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("episode_$index"),
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("episode_$index")
+                        .semantics { if (newEpisode) stateDescription = if (cached) "新集，已缓存" else "新集" },
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
@@ -746,6 +877,10 @@ private fun LazyListScope.detailEpisodes(
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             modifier = Modifier.padding(vertical = 10.dp),
                         )
+                        if (newEpisode) {
+                            Box(Modifier.align(Alignment.TopStart).padding(4.dp).size(6.dp)
+                                .clip(CircleShape).background(if (selected) OnOrange else Orange))
+                        }
                         if (cached) {
                             Box(
                                 Modifier
@@ -849,17 +984,22 @@ private fun DetailPosterLightbox(url: String, title: String, wide: Boolean, onDi
 @Composable
 internal fun CastSection(cast: List<CastMember>) {
     var expandedId by remember { mutableStateOf<String?>(null) }
+    val selected = cast.firstOrNull { it.id == expandedId }?.takeIf { it.intro.isNotBlank() }
+    var lastSelected by remember { mutableStateOf<CastMember?>(null) }
+    SideEffect { if (selected != null) lastSelected = selected }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("演员表", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             items(cast, key = { it.id }) { member ->
+                val isExpanded = expandedId == member.id
+                val ringColor by animateColorAsState(if (isExpanded) Orange else Line, tween(160), label = "cast_ring_${member.id}")
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier
                         .width(68.dp)
                         .clickable(enabled = member.intro.isNotBlank()) {
-                            expandedId = if (expandedId == member.id) null else member.id
+                            expandedId = if (isExpanded) null else member.id
                         },
                 ) {
                     Box(
@@ -867,7 +1007,7 @@ internal fun CastSection(cast: List<CastMember>) {
                             .size(52.dp)
                             .clip(CircleShape)
                             .background(Cream)
-                            .border(1.dp, Line, CircleShape),
+                            .border(if (isExpanded) 1.8.dp else 1.dp, ringColor, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (member.avatar.isNotBlank()) {
@@ -883,7 +1023,7 @@ internal fun CastSection(cast: List<CastMember>) {
                     }
                     Text(
                         text = member.name,
-                        color = Ink,
+                        color = if (isExpanded) AccentInk else Ink,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -899,21 +1039,27 @@ internal fun CastSection(cast: List<CastMember>) {
                 }
             }
         }
-        val selected = cast.firstOrNull { it.id == expandedId }
-        if (selected != null && selected.intro.isNotBlank()) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = CardSurface,
-                border = BorderStroke(1.dp, Line),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+        AnimatedVisibility(
+            visible = selected != null,
+            enter = fadeIn(tween(180)) + expandVertically(tween(200)),
+            exit = fadeOut(tween(140)) + shrinkVertically(tween(180)),
+        ) {
+            val shown = selected ?: lastSelected
+            if (shown != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = CardSurface,
+                    border = BorderStroke(1.dp, Line),
                 ) {
-                    Text(selected.name, color = AccentInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    Text(selected.intro, color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(shown.name, color = AccentInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(shown.intro, color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
+                    }
                 }
             }
         }

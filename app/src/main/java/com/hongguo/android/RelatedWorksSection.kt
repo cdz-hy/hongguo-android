@@ -243,9 +243,9 @@ internal fun RelatedWorksSection(
                 TextButton(
                     onClick = { confirmation = null; accountModel.reserve(work, expectedOwner = owner) },
                     modifier = Modifier.testTag("related_reserve_confirm"),
-                ) { Text("预约") }
+                ) { Text("预约", color = AccentInk) }
             },
-            dismissButton = { TextButton(onClick = { confirmation = null }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { confirmation = null }) { Text("取消", color = Muted) } },
         )
     }
 }
