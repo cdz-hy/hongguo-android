@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
 import android.provider.DocumentsContract
@@ -36,6 +37,7 @@ internal class SafTreeUnavailableException(message: String) : IOException(messag
 internal class OfflineStorageBackend(context: Context) {
     private val app = context.applicationContext
     private val resolver: ContentResolver = app.contentResolver
+    private val safLock = Any()
 
     private companion object {
         /** `MediaStore.MediaColumns.DATE_EXPIRES` (API 30) as a literal so API 29 compiles unchanged. */
@@ -89,7 +91,7 @@ internal class OfflineStorageBackend(context: Context) {
             DownloadStorageMode.SAF_TREE -> {
                 val uri = settings.safTreeUri.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
                 val writable = uri != null && hasPersistedSafAccess(uri)
-                val probe = app.getExternalFilesDir(null) ?: app.filesDir
+                val probe = resolveSafStorageProbe(uri) ?: app.getExternalFilesDir(null) ?: app.filesDir
                 StorageRootSummary(
                     mode = DownloadStorageMode.SAF_TREE,
                     displayPath = settings.safTreeLabel.ifBlank { "自定义目录 (未授权)" },
@@ -196,10 +198,10 @@ internal class OfflineStorageBackend(context: Context) {
         isCancelled: () -> Boolean,
     ): ExportedOfflineFile {
         val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/hongguo/$folderName/"
-        // Remove previous file only after the new decrypted file in app cache is verified.
+        // Remove any previous same-name entry (including IS_PENDING rows) after sourceFile is verified,
+        // so MediaStore does not auto-rename the replacement to "第01集 (1).mp4".
         replaceRecord?.let { deleteRecordFile(it) }
         deleteMatchingMediaStoreRow(relativePath, fileName)
-
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, fileName)
             put(MediaStore.Downloads.MIME_TYPE, "video/mp4")
@@ -241,12 +243,30 @@ internal class OfflineStorageBackend(context: Context) {
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
+    private fun queryDownloadsIncludingPending(
+        projection: Array<String>,
+        selection: String,
+        args: Array<String>,
+    ) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val queryArgs = Bundle().apply {
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args)
+            putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+        }
+        resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, queryArgs, null)
+    } else {
+        @Suppress("DEPRECATION")
+        val uri = MediaStore.setIncludePending(MediaStore.Downloads.EXTERNAL_CONTENT_URI)
+        resolver.query(uri, projection, selection, args, null)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun deleteMatchingMediaStoreRow(relativePath: String, displayName: String) {
         val projection = arrayOf(MediaStore.Downloads._ID)
         val selection = "${MediaStore.Downloads.RELATIVE_PATH} = ? AND ${MediaStore.Downloads.DISPLAY_NAME} = ?"
         val args = arrayOf(relativePath, displayName)
         runCatching {
-            resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, selection, args, null)?.use { cursor ->
+            queryDownloadsIncludingPending(projection, selection, args)?.use { cursor ->
                 val idCol = cursor.getColumnIndex(MediaStore.Downloads._ID)
                 while (cursor.moveToNext()) {
                     if (idCol >= 0) {
@@ -265,7 +285,7 @@ internal class OfflineStorageBackend(context: Context) {
         val selection = "${MediaStore.Downloads.IS_PENDING} = 1 AND ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?"
         val args = arrayOf("${Environment.DIRECTORY_DOWNLOADS}/hongguo/%")
         runCatching {
-            resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, selection, args, null)?.use { cursor ->
+            queryDownloadsIncludingPending(projection, selection, args)?.use { cursor ->
                 val idCol = cursor.getColumnIndex(MediaStore.Downloads._ID)
                 while (cursor.moveToNext()) {
                     if (idCol >= 0) {
@@ -292,11 +312,10 @@ internal class OfflineStorageBackend(context: Context) {
         isCancelled: () -> Boolean,
     ): ExportedOfflineFile {
         val dir = File(root, folderName)
-        if (!dir.exists() && !dir.mkdirs()) {
+        if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) {
             throw IOException("无法创建缓存目录：${dir.absolutePath}")
         }
         syncNomediaFile(dir, createNomedia)
-        replaceRecord?.let { deleteRecordFile(it) }
 
         val target = File(dir, fileName)
         val temp = File(dir, ".$fileName.part")
@@ -317,6 +336,7 @@ internal class OfflineStorageBackend(context: Context) {
                 throw IOException("无法写入目标缓存文件")
             }
             moved = true
+            replaceRecord?.takeIf { it.filePath != target.absolutePath }?.let { deleteRecordFile(it) }
             if (scanPublic) {
                 runCatching {
                     MediaScannerConnection.scanFile(app, arrayOf(target.absolutePath), arrayOf("video/mp4"), null)
@@ -352,15 +372,18 @@ internal class OfflineStorageBackend(context: Context) {
 
         val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
         val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
-        val hongguoDirUri = ensureSafChildDirectory(treeUri, rootDocUri, "hongguo")
-        val dramaDirUri = ensureSafChildDirectory(treeUri, hongguoDirUri, folderName)
-        syncSafNomedia(treeUri, dramaDirUri, createNomedia)
+        val dramaDirUri = synchronized(safLock) {
+            val hongguoDirUri = ensureSafChildDirectory(treeUri, rootDocUri, "hongguo")
+            val dir = ensureSafChildDirectory(treeUri, hongguoDirUri, folderName)
+            syncSafNomedia(treeUri, dir, createNomedia)
+            dir
+        }
 
+        // Delete any existing same-name SAF file after sourceFile is verified so DocumentsProvider does not create "(1)" duplicates.
         replaceRecord?.let { deleteRecordFile(it) }
         findSafChild(treeUri, dramaDirUri, fileName)?.let { existingUri ->
             runCatching { DocumentsContract.deleteDocument(resolver, existingUri) }
         }
-
         val createdUri = DocumentsContract.createDocument(resolver, dramaDirUri, "video/mp4", fileName)
             ?: throw IOException("无法在自定义目录创建视频文件")
         var completed = false
@@ -425,7 +448,7 @@ internal class OfflineStorageBackend(context: Context) {
         isCancelled: () -> Boolean = { false },
     ): EpisodeDownloadRecord {
         if (!isReadable(record)) throw IOException("原缓存文件已缺失，无法迁移")
-        val tempDir = File(app.cacheDir, "media/dl-migrate").apply { mkdirs() }
+        val tempDir = File(app.cacheDir, "offline-dl-migrate").apply { mkdirs() }
         val tempFile = File.createTempFile("migrate-", ".mp4", tempDir)
         return try {
             openInputStream(record).use { input ->
@@ -497,47 +520,68 @@ internal class OfflineStorageBackend(context: Context) {
         records: Collection<EpisodeDownloadRecord>,
         enabled: Boolean,
     ): Boolean {
-        return when (settings.storageMode) {
-            DownloadStorageMode.PUBLIC_DOWNLOADS -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    records.filter { it.fileUri.startsWith("content://media") }
-                        .map { setMediaStorePending(it.fileUri, enabled) }
-                        .all { it }
-                } else {
-                    if (!hasPublicDownloadsPermission()) return false
-                    val root = legacyPublicHongguoRoot()
-                    if (!root.isDirectory) return true
-                    syncNomediaFile(root, enabled)
-                    root.listFiles()?.filter { it.isDirectory }?.forEach { dir ->
-                        syncNomediaFile(dir, enabled)
-                        if (!enabled) rescanDirectory(dir)
+        val modes = buildSet {
+            add(settings.storageMode)
+            records.forEach { add(it.storageMode) }
+        }
+        var allOk = true
+        for (mode in modes) {
+            val modeRecords = records.filter { it.storageMode == mode }
+            val ok = when (mode) {
+                DownloadStorageMode.PUBLIC_DOWNLOADS -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        modeRecords.filter { it.fileUri.startsWith("content://media") }
+                            .map { setMediaStorePending(it.fileUri, enabled) }
+                            .all { it }
+                    } else {
+                        if (!hasPublicDownloadsPermission()) {
+                            mode != settings.storageMode
+                        } else {
+                            val root = legacyPublicHongguoRoot()
+                            if (root.isDirectory) {
+                                syncNomediaFile(root, enabled)
+                                root.listFiles()?.filter { it.isDirectory }?.forEach { dir ->
+                                    syncNomediaFile(dir, enabled)
+                                    if (!enabled) rescanDirectory(dir)
+                                }
+                            }
+                            true
+                        }
                     }
+                }
+                DownloadStorageMode.APP_EXTERNAL -> {
+                    val root = appOfflineRoot()
+                    syncNomediaFile(root, enabled)
+                    root.listFiles()?.filter { it.isDirectory }?.forEach { syncNomediaFile(it, enabled) }
                     true
                 }
-            }
-            DownloadStorageMode.APP_EXTERNAL -> {
-                val root = appOfflineRoot()
-                syncNomediaFile(root, enabled)
-                root.listFiles()?.filter { it.isDirectory }?.forEach { syncNomediaFile(it, enabled) }
-                true
-            }
-            DownloadStorageMode.SAF_TREE -> {
-                val treeUri = settings.safTreeUri.takeIf { it.isNotBlank() }
-                    ?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: return false
-                if (!hasPersistedSafAccess(treeUri)) return false
-                val rootDoc = DocumentsContract.buildDocumentUriUsingTree(
-                    treeUri, DocumentsContract.getTreeDocumentId(treeUri),
-                )
-                val hongguoDir = findSafChild(
-                    treeUri, rootDoc, "hongguo", DocumentsContract.Document.MIME_TYPE_DIR,
-                ) ?: return true
-                records.map { it.folderName }.filter { it.isNotBlank() }.distinct().forEach { folder ->
-                    findSafChild(treeUri, hongguoDir, folder, DocumentsContract.Document.MIME_TYPE_DIR)
-                        ?.let { syncSafNomedia(treeUri, it, enabled) }
+                DownloadStorageMode.SAF_TREE -> {
+                    val treeUri = settings.safTreeUri.takeIf { it.isNotBlank() }
+                        ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    if (treeUri == null || !hasPersistedSafAccess(treeUri)) {
+                        mode != settings.storageMode
+                    } else {
+                        synchronized(safLock) {
+                            val rootDoc = DocumentsContract.buildDocumentUriUsingTree(
+                                treeUri, DocumentsContract.getTreeDocumentId(treeUri),
+                            )
+                            val hongguoDir = findSafChild(
+                                treeUri, rootDoc, "hongguo", DocumentsContract.Document.MIME_TYPE_DIR,
+                            )
+                            if (hongguoDir != null) {
+                                modeRecords.map { it.folderName }.filter { it.isNotBlank() }.distinct().forEach { folder ->
+                                    findSafChild(treeUri, hongguoDir, folder, DocumentsContract.Document.MIME_TYPE_DIR)
+                                        ?.let { syncSafNomedia(treeUri, it, enabled) }
+                                }
+                            }
+                        }
+                        true
+                    }
                 }
-                true
             }
+            if (!ok) allOk = false
         }
+        return allOk
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
@@ -548,7 +592,7 @@ internal class OfflineStorageBackend(context: Context) {
             // Pending rows expire after a week unless refreshed; the cache must outlive that.
             if (pending) put(DATE_EXPIRES, Long.MAX_VALUE)
         }
-        return runCatching { resolver.update(uri, values, null, null); true }.getOrDefault(false)
+        return runCatching { resolver.update(uri, values, null, null) > 0 }.getOrDefault(false)
     }
 
     /** Removes the `.nomedia` marker on API 26–28 and asks the scanner to list the files again. */
@@ -647,9 +691,21 @@ internal class OfflineStorageBackend(context: Context) {
         }.getOrDefault(0L)
     }
 
+    private fun resolveSafStorageProbe(treeUri: Uri?): File? {
+        if (treeUri == null) return null
+        val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return null
+        val volume = docId.substringBefore(':', "")
+        if (volume.isBlank() || volume.equals("primary", ignoreCase = true)) {
+            return app.getExternalFilesDir(null)
+        }
+        return app.getExternalFilesDirs(null).filterNotNull().firstOrNull {
+            it.absolutePath.contains("/$volume/", ignoreCase = true)
+        }
+    }
+
     private fun availableBytes(dir: File): Long = runCatching {
         StatFs(dir.absolutePath).availableBytes
-    }.getOrDefault(0L)
+    }.getOrDefault(-1L)
 
     private fun copyWithCancel(input: InputStream, output: OutputStream, isCancelled: () -> Boolean) {
         val buffer = ByteArray(65536)

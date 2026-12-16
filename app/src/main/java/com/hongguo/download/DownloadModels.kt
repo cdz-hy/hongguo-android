@@ -164,7 +164,7 @@ internal fun sanitizeFolderName(
                 else -> append(ch)
             }
         }
-    }.trim().trimEnd('.', ' ').take(56).ifBlank { "剧集_${seriesId.takeLast(6)}" }
+    }.trim('.', ' ').take(56).trim('.', ' ').ifBlank { "剧集_${seriesId.takeLast(6)}" }
 
     val reservedNames = setOf(
         "CON", "PRN", "AUX", "NUL",

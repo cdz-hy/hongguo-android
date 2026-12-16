@@ -39,8 +39,12 @@ internal object CacheStorage {
                 CacheCategory.IMAGE -> {
                     val loader = Coil.imageLoader(app)
                     runCatching { loader.memoryCache?.clear() }
-                    runCatching { loader.diskCache?.clear() }
-                    deleteChildren(imageCacheDir(app))
+                    val diskCache = loader.diskCache
+                    if (diskCache != null) {
+                        runCatching { diskCache.clear() }
+                    } else {
+                        deleteChildren(imageCacheDir(app))
+                    }
                 }
                 CacheCategory.UPDATES -> if (allowUpdatesCleanup) deleteChildren(File(app.cacheDir, "updates"))
             }
@@ -54,8 +58,12 @@ internal object CacheStorage {
             deleteChildren(File(app.cacheDir, "media"))
             val loader = Coil.imageLoader(app)
             runCatching { loader.memoryCache?.clear() }
-            runCatching { loader.diskCache?.clear() }
-            deleteChildren(imageCacheDir(app))
+            val diskCache = loader.diskCache
+            if (diskCache != null) {
+                runCatching { diskCache.clear() }
+            } else {
+                deleteChildren(imageCacheDir(app))
+            }
             if (allowUpdatesCleanup) deleteChildren(File(app.cacheDir, "updates"))
             measure(app)
         }

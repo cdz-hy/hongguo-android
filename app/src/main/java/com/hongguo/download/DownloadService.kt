@@ -35,7 +35,7 @@ internal object DownloadServiceBridge {
 }
 
 class DownloadService : Service() {
-    private var published: NotificationSnapshot? = null
+    @Volatile private var published: NotificationSnapshot? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -58,19 +58,29 @@ class DownloadService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_SYNC -> {
-                val initial = pendingStart
-                pendingStart = null
-                val desired = requestedNotification
+                val (initial, desired) = synchronized(stateLock) {
+                    val init = pendingStart
+                    pendingStart = null
+                    init to requestedNotification
+                }
                 val status = desired ?: initial ?: NotificationSnapshot(
                     title = "准备缓存短剧",
                     subtitle = "正在初始化下载队列…",
                     progressPercent = -1,
                     activeCount = 0,
                 )
-                if (publish(status, starting = true) && desired != null) {
-                    running = this
-                } else {
+                val publishedOk = publish(status, starting = true)
+                val latestDesired = synchronized(stateLock) {
+                    val current = requestedNotification
+                    if (publishedOk && current != null) {
+                        running = this
+                    }
+                    current
+                }
+                if (!publishedOk || latestDesired == null) {
                     stopSelfSafely()
+                } else if (latestDesired != status) {
+                    publish(latestDesired)
                 }
             }
         }
@@ -215,6 +225,7 @@ class DownloadService : Service() {
         private const val ACTION_RESUME_ALL = "com.hongguo.android.action.DL_RESUME_ALL"
         private const val ACTION_CANCEL_ALL = "com.hongguo.android.action.DL_CANCEL_ALL"
 
+        private val stateLock = Any()
         @Volatile private var requestedNotification: NotificationSnapshot? = null
         @Volatile private var pendingStart: NotificationSnapshot? = null
         @Volatile private var running: DownloadService? = null
@@ -228,24 +239,43 @@ class DownloadService : Service() {
             canStart: Boolean,
         ) {
             val snapshot = NotificationSnapshot(title, subtitle, progressPercent, activeCount)
-            requestedNotification = snapshot
-            running?.let { service ->
-                service.publish(snapshot)
+            val existingService: DownloadService?
+            val shouldStart: Boolean
+            synchronized(stateLock) {
+                requestedNotification = snapshot
+                existingService = running
+                if (existingService != null) {
+                    shouldStart = false
+                } else if (canStart && pendingStart == null) {
+                    pendingStart = snapshot
+                    shouldStart = true
+                } else {
+                    shouldStart = false
+                }
+            }
+            if (existingService != null) {
+                existingService.publish(snapshot)
                 return
             }
-            if (!canStart || pendingStart != null) return
-            pendingStart = snapshot
+            if (!shouldStart) return
             val app = context.applicationContext
             val intent = Intent(app, DownloadService::class.java).setAction(ACTION_SYNC)
             // minSdk is 26, so the foreground entry point is always available.
-            runCatching { app.startForegroundService(intent) }.onFailure { pendingStart = null }
+            runCatching { app.startForegroundService(intent) }.onFailure {
+                synchronized(stateLock) {
+                    if (pendingStart == snapshot) pendingStart = null
+                }
+            }
         }
 
         fun stop() {
-            requestedNotification = null
-            pendingStart = null
-            val service = running ?: return
-            running = null
+            val service = synchronized(stateLock) {
+                requestedNotification = null
+                pendingStart = null
+                val s = running
+                running = null
+                s
+            } ?: return
             service.stopSelfSafely()
         }
 
@@ -271,7 +301,7 @@ class DownloadService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             val notification = Notification.Builder(app, CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_notification_logo)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setAutoCancel(true)

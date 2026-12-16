@@ -31,20 +31,26 @@ internal fun rememberSafFolderPicker(onPicked: (uri: String, label: String) -> U
     val context = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
-            persistTreePermission(context, uri)
-            onPicked(uri.toString(), safTreeLabel(uri))
+            if (persistTreePermission(context, uri)) {
+                onPicked(uri.toString(), safTreeLabel(uri))
+            } else {
+                android.widget.Toast.makeText(context, "无法获取该目录的持久读写权限，请重新选择其他目录", android.widget.Toast.LENGTH_LONG).show()
+            }
         }
     }
-    return { launcher.launch(null) }
-}
-
-private fun persistTreePermission(context: Context, uri: Uri) {
-    runCatching {
-        context.contentResolver.takePersistableUriPermission(
-            uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-        )
+    return {
+        runCatching { launcher.launch(null) }.onFailure {
+            android.widget.Toast.makeText(context, "当前设备未提供系统文件夹选择器", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 }
+
+private fun persistTreePermission(context: Context, uri: Uri): Boolean = runCatching {
+    context.contentResolver.takePersistableUriPermission(
+        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+    )
+    true
+}.getOrDefault(false)
 
 /** App-wide dialogs raised by the download queue: cellular confirmation and storage permission fallback. */
 @Composable

@@ -14,12 +14,15 @@ import com.hongguo.api.service.AppSource
 import com.hongguo.api.service.PublicEpisodeSource
 import com.hongguo.api.service.Stream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,6 +36,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class PendingCellularRequest(
     val card: DramaCard,
@@ -93,7 +97,9 @@ internal data class DownloadUiState(
 
 internal class DownloadRepository(context: Context) {
     private val app = context.applicationContext
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> },
+    )
     private val settingsStore = DownloadSettingsStore(app)
     private val store = DownloadStore(app) { settingsStore.state.value.autoResumeOnLaunch }
     private val storage = OfflineStorageBackend(app)
@@ -104,6 +110,7 @@ internal class DownloadRepository(context: Context) {
     /** Provider-advertised episode sizes, keyed by [sizeKey]; only a UI estimate, never a cached file. */
     private val probedBytes = ConcurrentHashMap<String, Long>()
     private val probesInFlight = ConcurrentHashMap<String, Boolean>()
+    private val migrationRunning = AtomicBoolean(false)
     private val schedulerLock = Any()
     private val resolveMutex = Mutex()
 
@@ -240,7 +247,7 @@ internal class DownloadRepository(context: Context) {
             notice = extra.notice,
             cellularConfirmationPending = extra.cellularConfirmationPending,
             permissionRequestPending = extra.permissionRequestPending,
-            sizeModel = buildSizeEstimateModel(records, probedBytes),
+            sizeModel = buildSizeEstimateModel(records, HashMap(probedBytes)),
         )
     }
 
@@ -301,6 +308,11 @@ internal class DownloadRepository(context: Context) {
             DownloadService.stop()
             if (hadActiveSession) {
                 hadActiveSession = false
+                // Reset one-shot cellular approval once the queued session finishes.
+                if (allowCellularOnce) {
+                    allowCellularOnce = false
+                    extraUiState.update { it.copy(allowCellularOnce = false) }
+                }
                 if (ui.pausedCount == 0 && ui.failedCount == 0 && ui.completedEpisodeCount > 0) {
                     DownloadService.notifyCompletedSummary(
                         context = app,
@@ -376,20 +388,18 @@ internal class DownloadRepository(context: Context) {
             return
         }
 
-        if (settings.wifiOnly && !isUnmetered && !allowCellularOnce && !this.allowCellularOnce) {
-            if (settings.confirmCellular) {
-                extraUiState.update {
-                    it.copy(
-                        cellularConfirmationPending = PendingCellularRequest(
-                            card = card,
-                            detail = detail,
-                            episodes = cleanEpisodes,
-                            quality = normalizeQualityToken(quality),
-                        ),
-                    )
-                }
-                return
+        if (!isUnmetered && !allowCellularOnce && !this.allowCellularOnce && settings.confirmCellular) {
+            extraUiState.update {
+                it.copy(
+                    cellularConfirmationPending = PendingCellularRequest(
+                        card = card,
+                        detail = detail,
+                        episodes = cleanEpisodes,
+                        quality = normalizeQualityToken(quality),
+                    ),
+                )
             }
+            return
         }
 
         if (allowCellularOnce) {
@@ -543,6 +553,9 @@ internal class DownloadRepository(context: Context) {
                     replacedRecords[key] = existing
                 } else if (existing?.status?.isActive == true) {
                     runningJobs.remove(key)?.cancel()
+                }
+                if (existing != null && existing.quality != quality) {
+                    deleteTempFilesForKey(key)
                 }
                 val initialStatus = if (queueAsWaitingWifi) DownloadTaskStatus.WAITING_WIFI else DownloadTaskStatus.QUEUED
                 nextEpisodes[key] = EpisodeDownloadRecord(
@@ -869,6 +882,10 @@ internal class DownloadRepository(context: Context) {
         safTreeLabel: String = "",
         migrateExisting: Boolean,
     ) {
+        if (mode == DownloadStorageMode.PUBLIC_DOWNLOADS && !storage.hasPublicDownloadsPermission()) {
+            showNotice("未授予外部存储写入权限，无法切换到 Download/hongguo")
+            return
+        }
         val targetSettings = settingsStore.update {
             it.copy(
                 storageMode = mode,
@@ -881,36 +898,55 @@ internal class DownloadRepository(context: Context) {
             showNotice("已更改缓存位置为：${storage.summary(targetSettings).displayPath}")
             return
         }
+        if (!migrationRunning.compareAndSet(false, true)) {
+            showNotice("已有迁移任务正在进行，请稍候")
+            return
+        }
         scope.launch {
-            val completed = store.ensureLoaded().episodes.values.filter { it.status == DownloadTaskStatus.COMPLETED }
-            if (completed.isEmpty()) {
-                showNotice("已切换缓存位置")
-                return@launch
-            }
-            extraUiState.update { it.copy(migrating = true, migrationDone = 0, migrationTotal = completed.size) }
-            var moved = 0
-            var failed = 0
-            completed.forEachIndexed { index, record ->
-                try {
-                    val migrated = storage.migrateRecord(record, targetSettings)
-                    store.mutate { snapshot ->
-                        snapshot.copy(episodes = snapshot.episodes + (migrated.key to migrated))
-                    }
-                    moved++
-                } catch (_: Exception) {
-                    failed++
+            try {
+                val completed = store.ensureLoaded().episodes.values.filter { it.status == DownloadTaskStatus.COMPLETED }
+                if (completed.isEmpty()) {
+                    showNotice("已切换缓存位置")
+                    return@launch
                 }
-                extraUiState.update { it.copy(migrationDone = index + 1) }
+                extraUiState.update { it.copy(migrating = true, migrationDone = 0, migrationTotal = completed.size) }
+                var moved = 0
+                var failed = 0
+                completed.forEachIndexed { index, record ->
+                    try {
+                        val migrated = storage.migrateRecord(record, targetSettings)
+                        var kept = false
+                        store.mutate { snapshot ->
+                            if (migrated.key !in snapshot.episodes) return@mutate snapshot
+                            kept = true
+                            snapshot.copy(episodes = snapshot.episodes + (migrated.key to migrated))
+                        }
+                        if (kept) {
+                            moved++
+                        } else {
+                            // Record was deleted while migrating; remove the newly copied file rather than resurrecting it.
+                            storage.deleteRecordFile(migrated)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        failed++
+                    }
+                    extraUiState.update { it.copy(migrationDone = index + 1) }
+                }
+                extraUiState.update {
+                    it.copy(
+                        migrating = false,
+                        migrationDone = 0,
+                        migrationTotal = 0,
+                        notice = if (failed == 0) "已将 $moved 集离线缓存迁移到新目录" else "已迁移 $moved 集，$failed 集迁移失败（保留在原位置）",
+                    )
+                }
+                refreshStorageSummary()
+            } finally {
+                migrationRunning.set(false)
+                extraUiState.update { if (it.migrating) it.copy(migrating = false, migrationDone = 0, migrationTotal = 0) else it }
             }
-            extraUiState.update {
-                it.copy(
-                    migrating = false,
-                    migrationDone = 0,
-                    migrationTotal = 0,
-                    notice = if (failed == 0) "已将 $moved 集离线缓存迁移到新目录" else "已迁移 $moved 集，$failed 集迁移失败（保留在原位置）",
-                )
-            }
-            refreshStorageSummary()
         }
     }
 
@@ -952,10 +988,10 @@ internal class DownloadRepository(context: Context) {
         val record = snapshot.episodes[episodeDownloadKey(seriesId, episodeId)] ?: return null
         if (record.status != DownloadTaskStatus.COMPLETED) return null
         val wantExact = normalizeQualityToken(requestedQuality).isNotEmpty()
-        if (wantExact && !matchesRequestedQuality(record, requestedQuality) && isConnected) {
+        if (!settings.preferLocalPlayback && isConnected) {
             return null
         }
-        if (!wantExact && !settings.preferLocalPlayback && isConnected) {
+        if (wantExact && !matchesRequestedQuality(record, requestedQuality) && isConnected) {
             return null
         }
         if (!storage.isReadable(record)) {
@@ -1014,22 +1050,24 @@ internal class DownloadRepository(context: Context) {
 
     private suspend fun executeTask(initial: EpisodeDownloadRecord) {
         val key = initial.key
+        val selfJob = currentCoroutineContext()[Job]
         val settings = settingsStore.state.value
         val freeBytes = storage.availableBytesFor(settings)
         val minBytes = settings.minFreeSpaceMb * 1024L * 1024L
-        if (freeBytes in 1 until minBytes) {
+        if (freeBytes in 0L until minBytes) {
             markTaskStatus(key, DownloadTaskStatus.INSUFFICIENT_SPACE, error = "可用存储空间不足 ${settings.minFreeSpaceMb} MB，已暂停缓存")
             return
         }
 
+        val safeKey = key.replace(':', '_')
+        tempDir.mkdirs()
+        val partialFile = File(tempDir, "$safeKey.enc.tmp")
+        val readyFile = File(tempDir, "$safeKey.ready.tmp")
         try {
-            val safeKey = key.replace(':', '_')
-            tempDir.mkdirs()
-            val partialFile = File(tempDir, "$safeKey.enc.tmp")
-            val readyFile = File(tempDir, "$safeKey.ready.tmp")
             if (readyFile.exists()) readyFile.delete()
 
-            val exportedTemp = exportWithTransientRetry(initial, key, readyFile, partialFile)
+            val exportedTemp = exportWithTransientRetry(initial, key, selfJob, readyFile, partialFile)
+            currentCoroutineContext().ensureActive()
 
             updateTaskProgress(
                 key = key,
@@ -1039,22 +1077,33 @@ internal class DownloadRepository(context: Context) {
                 speed = 0L,
             )
 
-            val latestRecord = store.state.value.episodes[key] ?: initial
-            val replaceOld = replacedRecords.remove(key)
+            val latestRecord = store.state.value.episodes[key] ?: return
+            if (latestRecord.status == DownloadTaskStatus.PAUSED || latestRecord.status == DownloadTaskStatus.WAITING_WIFI) {
+                return
+            }
+            val replaceOld = replacedRecords[key]
             val exported = storage.exportFile(
                 sourceFile = readyFile,
                 folderName = latestRecord.folderName,
                 fileName = latestRecord.fileName,
                 settings = settings,
                 replaceRecord = replaceOld,
-                isCancelled = { !coroutineIsActive(key) },
+                isCancelled = { selfJob?.isActive != true },
             )
-            runCatching { readyFile.delete() }
             runCatching { partialFile.delete() }
 
             val now = System.currentTimeMillis()
+            var committed = false
             store.mutate { snapshot ->
-                val current = snapshot.episodes[key] ?: latestRecord
+                if (selfJob?.isActive != true) return@mutate snapshot
+                val current = snapshot.episodes[key] ?: return@mutate snapshot
+                if (current.status == DownloadTaskStatus.PAUSED ||
+                    current.status == DownloadTaskStatus.WAITING_WIFI ||
+                    current.quality != initial.quality
+                ) {
+                    return@mutate snapshot
+                }
+                committed = true
                 val completed = current.copy(
                     actualQualityLabel = exportedTemp.qualityLabel.ifBlank { current.quality.uppercase() },
                     status = DownloadTaskStatus.COMPLETED,
@@ -1073,6 +1122,19 @@ internal class DownloadRepository(context: Context) {
                 )
                 snapshot.copy(episodes = snapshot.episodes + (key to completed))
             }
+            if (committed) {
+                replacedRecords.remove(key)
+            } else {
+                // Task was cancelled, deleted, or paused while exporting; discard the unreferenced file.
+                storage.deleteRecordFile(
+                    latestRecord.copy(
+                        storageMode = exported.storageMode,
+                        fileUri = exported.fileUri,
+                        filePath = exported.filePath,
+                        fileName = exported.fileName,
+                    ),
+                )
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (perm: StoragePermissionRequiredException) {
@@ -1080,8 +1142,9 @@ internal class DownloadRepository(context: Context) {
         } catch (saf: SafTreeUnavailableException) {
             markTaskStatus(key, DownloadTaskStatus.PAUSED, error = saf.message)
         } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
             val currentStatus = store.state.value.episodes[key]?.status
-            if (currentStatus == DownloadTaskStatus.PAUSED || currentStatus == DownloadTaskStatus.WAITING_WIFI) {
+            if (currentStatus == null || currentStatus == DownloadTaskStatus.PAUSED || currentStatus == DownloadTaskStatus.WAITING_WIFI) {
                 return
             }
             val friendly = if (error is AppSource.PlaybackRejectedException) {
@@ -1091,7 +1154,8 @@ internal class DownloadRepository(context: Context) {
             }
             markTaskStatus(key, DownloadTaskStatus.FAILED, error = friendly)
         } finally {
-            runningJobs.remove(key)
+            runCatching { readyFile.delete() }
+            if (selfJob != null) runningJobs.remove(key, selfJob) else runningJobs.remove(key)
             pumpQueue()
         }
     }
@@ -1103,6 +1167,7 @@ internal class DownloadRepository(context: Context) {
     private suspend fun exportWithTransientRetry(
         initial: EpisodeDownloadRecord,
         key: String,
+        selfJob: Job?,
         readyFile: File,
         partialFile: File,
     ): Stream.ExportResult {
@@ -1154,7 +1219,7 @@ internal class DownloadRepository(context: Context) {
                 }
 
                 override fun isCancelled(): Boolean =
-                    Thread.currentThread().isInterrupted || runningJobs[key]?.isActive != true
+                    Thread.currentThread().isInterrupted || selfJob?.isActive != true
             }
 
             try {
@@ -1171,10 +1236,12 @@ internal class DownloadRepository(context: Context) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
                 val currentStatus = store.state.value.episodes[key]?.status
                 val settings = settingsStore.state.value
                 val blockedByWifi = settings.wifiOnly && !isUnmetered && !allowCellularOnce
-                if (currentStatus == DownloadTaskStatus.PAUSED ||
+                if (currentStatus == null ||
+                    currentStatus == DownloadTaskStatus.PAUSED ||
                     currentStatus == DownloadTaskStatus.WAITING_WIFI ||
                     blockedByWifi ||
                     !isTransientDownloadFailure(error) ||
@@ -1218,8 +1285,11 @@ internal class DownloadRepository(context: Context) {
         return true
     }
 
-    private fun coroutineIsActive(key: String): Boolean =
-        runningJobs[key]?.isActive == true
+    private fun deleteTempFilesForKey(key: String) {
+        val safeKey = key.replace(':', '_')
+        runCatching { File(tempDir, "$safeKey.enc.tmp").delete() }
+        runCatching { File(tempDir, "$safeKey.ready.tmp").delete() }
+    }
 
     private fun updateTaskProgress(
         key: String,
@@ -1315,6 +1385,10 @@ internal class DownloadRepository(context: Context) {
     private fun refreshNetworkAndPump(cm: ConnectivityManager) {
         refreshNetworkFlags(cm)
         scope.launch {
+            if (isUnmetered && allowCellularOnce) {
+                allowCellularOnce = false
+                extraUiState.update { it.copy(allowCellularOnce = false) }
+            }
             val settings = settingsStore.state.value
             val now = System.currentTimeMillis()
             if (settings.wifiOnly && !allowCellularOnce) {

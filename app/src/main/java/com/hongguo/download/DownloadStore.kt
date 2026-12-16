@@ -59,7 +59,7 @@ internal object DownloadCodec {
         var changed = false
         val updated = LinkedHashMap<String, EpisodeDownloadRecord>(snapshot.episodes.size)
         for ((key, record) in snapshot.episodes) {
-            if (record.status.isActive || (autoResume && record.status == DownloadTaskStatus.QUEUED)) {
+            if (record.status.isActive || (!autoResume && record.status == DownloadTaskStatus.QUEUED)) {
                 val recoveredStatus = if (autoResume) DownloadTaskStatus.QUEUED else DownloadTaskStatus.PAUSED
                 updated[key] = record.copy(
                     status = recoveredStatus,
@@ -288,9 +288,12 @@ internal class DownloadStore(
         return try {
             val decoded = persistence.load()
             val recovered = DownloadCodec.recoverInterruptedOnStartup(decoded, autoResumeOnLaunch())
-            if (recovered != decoded) persistence.save(recovered)
             mutableState.value = recovered
             loaded = true
+            if (recovered != decoded) {
+                // Best-effort persistence on cold start so a full disk never hides already-cached dramas.
+                runCatching { persistence.save(recovered) }
+            }
             recovered
         } catch (_: Exception) {
             val errored = mutableState.value.copy(storageError = "离线缓存索引读取失败，原有缓存文件已保留。")
@@ -308,7 +311,7 @@ internal class DownloadStore(
             val next = transform(current)
             if (next == current) return current
             if (persist) {
-                persistence.save(next)
+                runCatching { persistence.save(next) }
             }
             mutableState.value = next
             return next
