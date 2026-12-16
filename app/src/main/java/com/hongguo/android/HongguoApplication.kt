@@ -17,6 +17,10 @@ class HongguoApplication : Application() {
     val accountRepository: AccountRepository by lazy { AccountRepository(this) }
     internal val downloadRepository: DownloadRepository by lazy { DownloadRepository(this) }
 
+    // Phone and TV activities hand off the same device-level viewing session.
+    internal val watchStats by lazy { WatchStatsStore(this) }
+    internal val watchTimeTracker by lazy { WatchTimeTracker(watchStats) }
+
     override fun onCreate() {
         super.onCreate()
         val preferences = getSharedPreferences("installation", MODE_PRIVATE)

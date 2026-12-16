@@ -91,6 +91,56 @@ internal object ThemePreferences {
     const val CURRENT_ONBOARDING_VERSION = 2
     /** 底栏样式; absent until the user picks one, so the device default can still apply. */
     const val NAV_BAR_STYLE = "nav_bar_style"
+    /** The first channel in the order opens when the bottom library tab is tapped. */
+    const val LIBRARY_TAB_ORDER = "library_tab_order"
+}
+
+internal val AppTab.isLibrary get() = this in LibraryTabOrder.DEFAULT.tabs
+internal val AppTab.channelLabel: String get() = when (this) {
+    AppTab.OVERVIEW -> "概览"
+    AppTab.FOLLOWING -> "追更"
+    AppTab.FAVORITES -> "收藏"
+    AppTab.HISTORY -> "历史"
+    AppTab.OFFLINE_CACHE -> "缓存"
+    else -> error("Not a library channel: $this")
+}
+
+data class LibraryTabOrder(val tabs: List<AppTab>) {
+    init { require(tabs.size == CHANNELS.size && tabs.toSet() == CHANNELS.toSet()) }
+    val key: String get() = tabs.joinToString(",") { it.name.lowercase() }
+    val defaultTab: AppTab get() = tabs.first()
+
+    fun indexOf(tab: AppTab): Int = tabs.indexOf(tab).takeIf { it >= 0 } ?: 0
+
+    fun tabAt(index: Int): AppTab = tabs[index.coerceIn(0, tabs.lastIndex)]
+
+    fun moved(from: Int, to: Int): LibraryTabOrder {
+        if (from !in tabs.indices || to !in tabs.indices || from == to) return this
+        return LibraryTabOrder(tabs.toMutableList().apply { add(to, removeAt(from)) })
+    }
+
+    companion object {
+        private val CHANNELS = listOf(AppTab.OVERVIEW, AppTab.FOLLOWING, AppTab.FAVORITES, AppTab.HISTORY, AppTab.OFFLINE_CACHE)
+        val DEFAULT = LibraryTabOrder(CHANNELS)
+
+        fun fromKey(key: String?): LibraryTabOrder {
+            // Keep an explicitly chosen legacy default. New installs start on the overview.
+            val channels = when (key) {
+                null -> return DEFAULT
+                "favorites_first" -> listOf(AppTab.FAVORITES, AppTab.HISTORY, AppTab.OVERVIEW, AppTab.FOLLOWING, AppTab.OFFLINE_CACHE)
+                "history_first" -> listOf(AppTab.HISTORY, AppTab.FAVORITES, AppTab.OVERVIEW, AppTab.FOLLOWING, AppTab.OFFLINE_CACHE)
+                else -> {
+                    val parsed = key.split(',').map { part -> CHANNELS.firstOrNull { it.name.lowercase() == part } ?: return DEFAULT }
+                    if (parsed.size == CHANNELS.size - 1 && parsed.distinct().size == parsed.size && AppTab.OFFLINE_CACHE !in parsed) {
+                        parsed + AppTab.OFFLINE_CACHE
+                    } else {
+                        parsed
+                    }
+                }
+            }
+            return if (channels.size == CHANNELS.size && channels.containsAll(CHANNELS)) LibraryTabOrder(channels) else DEFAULT
+        }
+    }
 }
 
 /** Bottom bar look, chosen in 我的 › 设置. */
