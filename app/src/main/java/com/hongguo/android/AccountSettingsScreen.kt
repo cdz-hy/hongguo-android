@@ -76,6 +76,7 @@ internal fun AccountSettingsScreen(
     favoriteCount: Int = -1,
     onOpenHistory: () -> Unit,
     onOpenAccount: () -> Unit,
+    onOpenAccountSection: ((AccountSection) -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     val state by accountModel.state.collectAsStateWithLifecycle()
@@ -164,7 +165,7 @@ internal fun AccountSettingsScreen(
                         }
                         if (state.message != null) {
                             TextButton(onClick = accountModel::consumeMessage) {
-                                Text("知道了", fontSize = 12.sp)
+                                Text("知道了", color = AccentInk, fontSize = 12.sp)
                             }
                         }
                     }
@@ -181,8 +182,12 @@ internal fun AccountSettingsScreen(
             signedIn = signedIn,
             onOpenAccount = onOpenAccount,
             onOpenSection = { section ->
-                accountModel.selectSection(section)
-                onOpenAccount()
+                if (onOpenAccountSection != null) {
+                    onOpenAccountSection(section)
+                } else {
+                    accountModel.selectSection(section)
+                    onOpenAccount()
+                }
             },
             onRetryWebsite = accountModel::retryWebsiteAccount,
             onVerifySaved = accountModel::refresh,

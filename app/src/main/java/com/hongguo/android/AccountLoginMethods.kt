@@ -35,6 +35,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -199,13 +200,24 @@ private fun ColumnScope.PhoneLoginForm(state: AccountState, model: AccountViewMo
     // Keeps the code step on screen while a resend or verification is in flight.
     var resending by remember { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
-    LaunchedEffect(state.busy) { if (!state.busy) { resending = false; submitted = false } }
+    var actionAttempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(state.busy, actionAttempt) {
+        if (!state.busy) {
+            resending = false
+            submitted = false
+        }
+    }
     val valid = isValidRegionalPhone(phone, countryCode)
     val codeStep = state.phoneStep == PhoneStep.CODE_SENT || (state.busy && (resending || submitted))
     val canSend = !state.busy && valid && state.phoneRemainingSeconds <= 0
     val sendValue = { formattedPhoneForSend(phone, countryCode) }
     val verify = {
-        if (!state.busy && code.length >= 4) { submitted = true; model.verifySms(code); code = "" }
+        if (!state.busy && code.length >= 4) {
+            submitted = true
+            actionAttempt++
+            model.verifySms(code)
+            code = ""
+        }
     }
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedContainerColor = Canvas,
@@ -344,16 +356,23 @@ private fun ColumnScope.PhoneLoginForm(state: AccountState, model: AccountViewMo
             Text(if (submitted) "正在验证…" else "验证并登录", fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
         TextButton(
-            onClick = { resending = true; code = ""; model.sendSms(sendValue()) },
-            enabled = !state.busy && state.phoneRemainingSeconds <= 0,
+            onClick = {
+                resending = true
+                actionAttempt++
+                code = ""
+                model.sendSms(sendValue())
+            },
+            enabled = !state.busy && valid && state.phoneRemainingSeconds <= 0,
             modifier = Modifier.align(Alignment.CenterHorizontally).testTag("account_sms_send"),
         ) {
             Text(
                 text = when {
                     resending -> "正在重新发送…"
                     state.phoneRemainingSeconds > 0 -> "${state.phoneRemainingSeconds} 秒后可重新获取"
+                    !valid -> "请点上方更换手机号重新获取"
                     else -> "没收到？重新获取"
                 },
+                color = if (!state.busy && valid && state.phoneRemainingSeconds <= 0) AccentInk else Muted,
                 fontSize = 13.sp,
             )
         }

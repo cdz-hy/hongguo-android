@@ -48,7 +48,7 @@ internal fun TvLibrary(
     Box(Modifier.fillMaxSize().focusRequester(entryFocus).focusGroup()) {
         when (state.tab) {
             AppTab.MINE -> MyPage(model, account, updateState, updateModel, onSwitchToPhone)
-            AppTab.ACCOUNT -> TvAccountPage(model, account)
+            AppTab.ACCOUNT -> TvAccountPage(state, model, account)
             AppTab.SETTINGS -> TvPlaybackSettings(state, model, account, updateState, updateModel, onSwitchToPhone)
             else -> ShelfPage(state, model, account)
         }
@@ -91,7 +91,8 @@ private fun MyPage(
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             TvButton("我的收藏", { model.selectTab(AppTab.LOCAL_FAVORITES) })
             TvButton("观看历史", model::openPlayHistory)
-            if (signed) TvButton("我的预约", { account.selectSection(AccountSection.RESERVATIONS); model.selectTab(AppTab.ACCOUNT) })
+            TvButton("观看统计", model::openWatchStats, Modifier.testTag("tv_my_watch_stats"))
+            if (signed) TvButton("我的预约", { model.openAccountSection(AccountSection.RESERVATIONS) })
         }
         Text("应用与更新", color = Color.White, fontWeight = FontWeight.SemiBold)
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -115,14 +116,24 @@ private fun MyPage(
 }
 
 @Composable
-private fun TvAccountPage(model: HongguoViewModel, account: AccountViewModel) {
+private fun TvAccountPage(state: HongguoUiState, model: HongguoViewModel, account: AccountViewModel) {
     val user by account.state.collectAsStateWithLifecycle()
     var other by rememberSaveable { mutableStateOf(false) }
     if (other || user.localClearFailed || user.sessionStatus != AccountSessionStatus.SIGNED_OUT) {
-        AccountScreen(account, onBack = {
-            if (other && user.sessionStatus == AccountSessionStatus.SIGNED_OUT) other = false
-            else { other = false; model.closeAccount() }
-        }, onOpenLibrary = model::openLibrary, onOpenHistory = model::openPlayHistory)
+        AccountScreen(
+            accountModel = account,
+            onBack = {
+                if (other && user.sessionStatus == AccountSessionStatus.SIGNED_OUT) other = false
+                else { other = false; model.closeAccount() }
+            },
+            onOpenLibrary = model::openLibrary,
+            onOpenHistory = model::openPlayHistory,
+            onRemoveFavorite = model::removeFavorite,
+            onAccountSettings = { model.selectTab(AppTab.SETTINGS) },
+            latestHistory = state.history.firstOrNull(),
+            historyCount = state.history.size,
+            accountPageVisit = state.accountPageVisit,
+        )
         return
     }
     DisposableEffect(account) { onDispose { account.cancelLogin() } }
@@ -221,8 +232,11 @@ private fun ShelfPage(state: HongguoUiState, model: HongguoViewModel, account: A
                         if (!managing) model.openLibrary(entry)
                         else if (history) model.removeHistory(entry.card.id) else model.removeFavorite(entry.card)
                     }, Modifier.fillMaxWidth())
-                    val progress = entry.completedCaption ?: if (entry.episodeIndex > 0)
-                        "第 ${entry.episodeIndex} 集 · ${libraryPositionLabel(entry.positionMs)}" else "全 ${entry.card.episodeCount} 集"
+                    val progress = entry.completedCaption ?: when {
+                        entry.episodeIndex > 0 -> "第 ${entry.episodeIndex} 集 · ${libraryPositionLabel(entry.positionMs)}"
+                        entry.card.episodeCount > 0 -> "全 ${entry.card.episodeCount} 集"
+                        else -> "查看剧集"
+                    }
                     Text(progress, color = libraryMuted, fontSize = 13.sp)
                 }
             }

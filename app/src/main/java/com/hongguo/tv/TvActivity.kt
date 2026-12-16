@@ -81,9 +81,16 @@ private fun TelevisionApp(activity: Activity) {
     val model: HongguoViewModel = viewModel()
     val account: AccountViewModel = viewModel()
     val updateModel: UpdateViewModel = viewModel()
+    val downloadModel: com.hongguo.download.DownloadViewModel = viewModel()
     val state by model.state.collectAsStateWithLifecycle()
     val accountState by account.state.collectAsStateWithLifecycle()
     val updateState by updateModel.state.collectAsStateWithLifecycle()
+    val downloadState by downloadModel.state.collectAsStateWithLifecycle()
+    LaunchedEffect(downloadState.notice) {
+        val msg = downloadState.notice ?: return@LaunchedEffect
+        downloadModel.consumeNotice()
+        android.widget.Toast.makeText(activity, msg, android.widget.Toast.LENGTH_SHORT).show()
+    }
     val signedIn = accountState.sessionStatus == AccountSessionStatus.LOGGED_IN
     LaunchedEffect(signedIn) { model.onAccountSession(signedIn) }
     val watching = state.selectedCard != null || state.playerOpen
@@ -92,12 +99,13 @@ private fun TelevisionApp(activity: Activity) {
             state.playerOpen -> model.closePlayer()
             state.selectedCard != null -> model.closeDetail()
             else -> when (state.tab) {
-                AppTab.SEARCH -> model.closeSearch()
+                // Top-level rail destinations return straight to HOME so rail switches never form Back loops.
+                AppTab.CATEGORY, AppTab.SEARCH, AppTab.HISTORY, AppTab.FAVORITES, AppTab.MINE -> model.selectTab(AppTab.HOME)
                 AppTab.RANK -> model.closeRank()
                 AppTab.ACCOUNT -> model.closeAccount()
                 AppTab.SETTINGS -> model.closeSettings()
                 AppTab.THEME_STYLE -> model.closeThemeStyle()
-                AppTab.FAVORITES, AppTab.HISTORY -> model.closeLibrary()
+                AppTab.WATCH_STATS -> model.closeWatchStats()
                 AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES -> model.closeMyLibrary()
                 else -> model.selectTab(AppTab.HOME)
             }
@@ -106,6 +114,9 @@ private fun TelevisionApp(activity: Activity) {
     val pages = rememberSaveableStateHolder()
     if (watching) {
         TvWatch(state, model, account)
+    } else if (state.tab == AppTab.WATCH_STATS) {
+        // Give all four directions to the calendar while it is open.
+        WatchStatsScreen(model.watchStats, model::closeWatchStats, television = true)
     } else {
         val tab = state.tab
         val active = when (tab) {
@@ -119,6 +130,7 @@ private fun TelevisionApp(activity: Activity) {
         val contentGroup = remember(tab) { FocusRequester() }
         val railTargets = remember { sections.associate { it.tab to FocusRequester() } }
         var railFocused by remember { mutableStateOf(false) }
+        var contentFocused by remember(tab) { mutableStateOf(false) }
         fun enterContent(): Boolean = runCatching { entry.requestFocus() }.getOrDefault(false) ||
             contentGroup.requestFocus()
         Row(Modifier.fillMaxSize().background(Background)) {
@@ -132,7 +144,7 @@ private fun TelevisionApp(activity: Activity) {
                     Image(painterResource(R.drawable.ic_logo), null, Modifier.size(32.dp))
                     Spacer(Modifier.width(7.dp))
                     Column {
-                        Text("红果剧场", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text("红果轻享版", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                         Text("电视版", color = Color(0xFFB6A8A4), fontSize = 12.sp)
                     }
                 }
@@ -172,6 +184,7 @@ private fun TelevisionApp(activity: Activity) {
             pages.SaveableStateProvider(tab.name) {
                 // Always attach the entry target, including during loading and error transitions.
                 Box(Modifier.weight(1f).fillMaxHeight().padding(20.dp)
+                    .onFocusChanged { contentFocused = it.hasFocus }
                     .focusRequester(contentGroup).focusGroup()) {
                     CompositionLocalProvider(LocalRailFocused provides railFocused) {
                         when (tab) {
@@ -192,12 +205,14 @@ private fun TelevisionApp(activity: Activity) {
             }
             LaunchedEffect(tab) {
                 withFrameNanos { }
-                if (!enterContent()) railTargets.getValue(active).requestFocus()
+                // Preserve focus when returning from TvWatch already restored focus to a CatalogGrid tile.
+                if (!contentFocused && !enterContent()) railTargets.getValue(active).requestFocus()
             }
         }
     }
     TvUpdateDialog(updateState, updateModel, activity)
     ReservationResultDialog(accountState.reservationResult, account::consumeReservationResult)
+    DownloadHostDialogs(downloadModel)
 }
 
 @Composable

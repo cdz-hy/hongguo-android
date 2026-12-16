@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -466,7 +467,7 @@ internal fun AccountScreen(
         }
     }
 
-    Row(Modifier.fillMaxSize().background(Canvas)) {
+    Row(Modifier.fillMaxSize().background(Canvas).imePadding()) {
         if (wide) {
             LazyColumn(
                 state = identityList,
@@ -698,12 +699,14 @@ private fun AccountSignedInHero(
                         modifier = Modifier.testTag("account_profile"),
                     )
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Surface(
                             shape = CircleShape,
                             color = Color.Black.copy(alpha = 0.22f),
+                            modifier = Modifier.weight(1f, fill = false),
                         ) {
                             Text(
                                 text = "红果号 ${profile.id}",

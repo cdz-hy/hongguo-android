@@ -70,6 +70,7 @@ private fun tvPreview(card: DramaCard?, model: HongguoViewModel, retry: Int): Tv
         var pinnedPath: String? = null
         var source: VideoSourceHandle? = null
         var player: ExoPlayer? = null
+        var watchTime: WatchTimeBinding? = null
         try {
             val (detail, media) = model.previewFirstEpisode(card)
             video = media
@@ -83,6 +84,7 @@ private fun tvPreview(card: DramaCard?, model: HongguoViewModel, retry: Int): Tv
                 .setTargetBufferBytes(6 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(true).build()
             val created = createVideoPlayer(context, control)
             player = created
+            watchTime = WatchTimeBinding(model.watchTimeTracker, created, lifecycle, Lifecycle.State.RESUMED)
             val failure = CompletableDeferred<Unit>()
             created.volume = 0f
             created.addListener(object : Player.Listener {
@@ -104,6 +106,7 @@ private fun tvPreview(card: DramaCard?, model: HongguoViewModel, retry: Int): Tv
         } catch (_: Exception) {
             preview.failed = true
         } finally {
+            watchTime?.close()
             preview.rendered = false
             preview.player = null
             runCatching { source?.cancelActiveReads() }
@@ -170,11 +173,20 @@ private fun HomeChannel(state: HongguoUiState, model: HongguoViewModel, entryFoc
     }
     val play = {
         if (card != null) {
+            val watched = state.history.firstOrNull { it.card.id == card.id }
+            val hasFurtherHistory = watched != null && watched.episodeIndex > 1
             val list = preview.detail?.episodes.orEmpty()
             val ep = if (preview.ended && list.size > 1) list[1] else list.firstOrNull()
-            if (ep != null && preview.rendered) model.playFromPreview(card, ep,
-                if (preview.ended) 0 else preview.player?.currentPosition?.coerceAtLeast(0) ?: 0)
-            else model.playDrama(card)
+            if (!hasFurtherHistory && ep != null && preview.rendered) {
+                model.playFromPreview(
+                    card,
+                    ep,
+                    if (preview.ended) 0 else preview.player?.currentPosition?.coerceAtLeast(0) ?: 0,
+                    preloadedDetail = preview.detail,
+                )
+            } else {
+                model.playDrama(card)
+            }
         }
     }
     Column(Modifier.fillMaxSize().focusGroup().testTag("tv_home"),

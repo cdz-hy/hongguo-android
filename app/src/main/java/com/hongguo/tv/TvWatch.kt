@@ -4,6 +4,7 @@ import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -31,6 +32,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import com.hongguo.account.AccountViewModel
 import com.hongguo.android.*
@@ -104,24 +106,38 @@ private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account:
 @Composable
 private fun TvDownloadActions(card: DramaCard, detail: DramaDetail?, currentIndex: Int, model: HongguoViewModel) {
     val downloads = (LocalContext.current.applicationContext as HongguoApplication).downloadRepository
+    val downloadState by downloads.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    var notice by remember(card.id) { mutableStateOf<String?>(null) }
+    var localNotice by remember(card.id) { mutableStateOf<String?>(null) }
 
     fun cache(take: (List<Episode>) -> List<Episode>) {
         scope.launch {
+            localNotice = null
             val loaded = detail ?: runCatching { model.loadDetailForDownload(card) }.getOrNull()
             if (loaded == null) {
-                notice = "获取剧集失败，请稍后重试"
+                localNotice = "获取剧集失败，请稍后重试"
                 return@launch
             }
             val episodes = take(loaded.episodes)
             if (episodes.isEmpty()) {
-                notice = "没有需要缓存的剧集"
+                localNotice = "没有需要缓存的剧集"
                 return@launch
             }
             downloads.enqueueEpisodes(card, loaded, episodes)
-            notice = "已加入 ${episodes.size} 集缓存队列"
         }
+    }
+
+    val completedCount = downloadState.completedCountForSeries(card.id)
+    val queuedOrActiveCount = downloadState.activeOrQueuedCountForSeries(card.id)
+    val statusText = when {
+        localNotice != null -> localNotice
+        downloadState.permissionRequestPending?.card?.id == card.id -> "请先授予存储权限"
+        downloadState.cellularConfirmationPending?.card?.id == card.id -> "请确认是否使用移动网络缓存"
+        !downloadState.storageSummary.writable -> "当前存储目录不可写"
+        queuedOrActiveCount > 0 && completedCount > 0 -> "已缓存 $completedCount 集 · 队列中 $queuedOrActiveCount 集"
+        queuedOrActiveCount > 0 -> "缓存队列中 $queuedOrActiveCount 集"
+        completedCount > 0 -> "已缓存 $completedCount 集"
+        else -> null
     }
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -131,7 +147,7 @@ private fun TvDownloadActions(card: DramaCard, detail: DramaDetail?, currentInde
         TvButton("缓存后 10 集", {
             cache { episodes -> episodes.filter { it.index > currentIndex }.take(10) }
         }, Modifier.testTag("tv_detail_cache_next"), enabled = currentIndex > 0)
-        notice?.let { Text(it, color = secondaryText, fontSize = 13.sp) }
+        statusText?.let { Text(it, color = secondaryText, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     }
 }
 
@@ -259,7 +275,10 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
         }; true
     }.testTag("tv_player")) {
         VideoSurface(playback, Modifier.fillMaxSize(), keepContentOnReset = true)
-        if (state.danmaku.enabled && state.firstFrameRendered && playback.durationMs > 0 && playback.player != null) {
+        val activeVideo = state.video
+        if (state.danmaku.enabled && state.firstFrameRendered && activeVideo != null &&
+            playback.matchesRequest(activeVideo.requestId) && playback.durationMs > 0 && playback.player != null
+        ) {
             val band = maxHeight * DanmakuPrefs.coverageFraction(state.danmaku.coverage)
             DanmakuOverlay(detail.id, episode.id, playback.durationMs, playback.player, state.danmaku,
                 bandHeightPx = with(LocalDensity.current) { band.toPx() }, modifier = Modifier.fillMaxWidth().height(band))
@@ -275,7 +294,10 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
                 val status = state.playbackError ?: if (state.preparing) state.preparationStage else state.playbackStatus.replace("上滑观看", "可播放")
                 Text("${libraryPositionLabel(playback.positionMs)} / ${libraryPositionLabel(playback.durationMs)}    $status", color = Color.White, fontSize = 14.sp, maxLines = 2)
                 LinearProgressIndicator(progress = { if (playback.durationMs > 0) (playback.positionMs / playback.durationMs.toFloat()).coerceIn(0f, 1f) else 0f }, modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     val playLabel = when {
                         state.playbackError != null -> "重试"
                         playback.ended -> "重播"
