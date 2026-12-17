@@ -93,6 +93,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -219,12 +220,28 @@ internal fun EpisodePlayerScreen(state: HongguoUiState, model: HongguoViewModel,
         val original = activity.requestedOrientation
         onDispose { activity.requestedOrientation = original }
     }
-    key(detail.id) {
+    val cast by model.cast.state.collectAsState()
+    if (cast.device != null && active) {
+        val downloads by model.downloadState.collectAsStateWithLifecycle()
+        val downloaded = remember(detail.id, downloads.episodesMap) {
+            downloads.episodesMap.values
+                .filter { it.seriesId == detail.id && it.status == DownloadTaskStatus.COMPLETED }
+                .mapTo(HashSet()) { it.episodeId }
+        }
+        SyncCastNotification(model)
+        CastRemote(cast.copy(message = cast.message ?: state.playerNotice), detail, state.episodePosition, downloaded,
+            state.video?.isOffline == true,
+            onToggle = model.cast::toggle, onSeek = model.cast::seek,
+            onEpisode = { model.playEpisode(it) }, onDisconnect = { model.cast.disconnect() })
+        return
+    }
+    key(detail.id, state.video?.isOffline == true) {
         EpisodePager(
             state = state,
             model = model,
             detail = detail,
             accountModel = accountModel,
+            pickingTv = cast.picker,
             active = active,
             portraitImmersive = portraitImmersive,
             onPortraitImmersiveChange = { portraitImmersive = it },
@@ -318,6 +335,7 @@ internal fun rememberEpisodeLoadingAllowed(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail: DramaDetail, accountModel: AccountViewModel?,
+                         pickingTv: Boolean,
                          active: Boolean, portraitImmersive: Boolean, onPortraitImmersiveChange: (Boolean) -> Unit,
                          onCommentsLogin: () -> Unit) {
     if (detail.episodes.isEmpty()) return
@@ -408,7 +426,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val selectedPageSettled = state.lastTransitionAutomatic || pager.settledPage == selected
     val activeVideo = state.video?.takeIf { selectedPageSettled && it.episodeId == selectedEpisodeId }
     // A temporary drag disables the owner without discarding this request's pause/resume intent.
-    val playerPanelOpen = showEpisodes || showSpeed || showQuality || (landscape && showInfo) || showDanmaku || showComments || showMore || showDownload
+    val playerPanelOpen = showEpisodes || showSpeed || showQuality || (landscape && showInfo) || showDanmaku || showComments || showMore || showDownload || pickingTv
     val sheetOpen = playerPanelOpen || levelControl != null
     val holdActive = doubleSpeedHeld && activeVideo != null && !sheetOpen
     // 长按下滑锁定会话倍速，再次下滑解除。
@@ -442,6 +460,22 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             lockHint = if (speedLocked) "已取消倍速锁定" else "已锁定 ${playbackSpeedLabel(holdSpeed)}"
             true
         } else false
+    }
+    val onCast = {
+        if (activeVideo != null && state.playbackError == null) model.cast.search()
+        else model.showPlayerNotice("请等待剧集准备好再投屏")
+    }
+    if (active && pickingTv) {
+        val picker by model.cast.state.collectAsState()
+        CastPicker(picker, onSelect = { device ->
+            if (activeVideo != null && playback.matchesRequest(activeVideo.requestId)) {
+                val start = if (playback.ended) 0L else playback.player?.currentPosition ?: playback.positionMs
+                model.castTo(device, activeVideo.requestId, start, playback.durationMs)
+            } else {
+                model.cast.dismissPicker()
+                model.showPlayerNotice("请等待剧集准备好再投屏")
+            }
+        }, onRefresh = model.cast::search, onDismiss = model.cast::dismissPicker)
     }
     val loadingAllowed = rememberEpisodeLoadingAllowed(
         episodeId = selectedEpisodeId,
@@ -1035,6 +1069,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                         { if (!pip.enter()) Toast.makeText(context, "系统未允许小窗播放，可在系统设置中为本应用开启画中画", Toast.LENGTH_LONG).show() }
                     } else null,
                     showSystemStatus = true,
+                    onCast = onCast,
                     onMore = { moreSubview = PlayerMoreSubview.MAIN; showMore = true })
             } else {
                 PortraitPlayerTopBar(
@@ -1043,6 +1078,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     backgroundPlayback = state.backgroundPlayback,
                     onBack = onPlayerBack,
                     onSleepBadge = { moreSubview = PlayerMoreSubview.TIMER; showMore = true },
+                    onCast = onCast,
                     onMore = { moreSubview = PlayerMoreSubview.MAIN; showMore = true },
                 )
             }
@@ -1698,6 +1734,7 @@ private fun PortraitPlayerTopBar(
     backgroundPlayback: Boolean,
     onBack: () -> Unit,
     onSleepBadge: () -> Unit,
+    onCast: () -> Unit,
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1760,6 +1797,7 @@ private fun PortraitPlayerTopBar(
             }
             Spacer(Modifier.width(4.dp))
         }
+        CastButton(onCast)
         IconButton(
             onClick = onMore,
             modifier = Modifier.testTag("player_more").semantics { contentDescription = "更多设置" },
@@ -2008,6 +2046,7 @@ internal fun PlayerTopBar(
     /** Opens the More settings side panel in landscape full screen. */
     onMore: (() -> Unit)? = null,
     episodeCountLabel: String = "共 $episodeCount 集",
+    onCast: (() -> Unit)? = null,
 ) {
     val safeInsets = statusBarInsets.union(cutoutInsets).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     Column(modifier.fillMaxWidth().testTag("player_top_bar")
@@ -2039,6 +2078,7 @@ internal fun PlayerTopBar(
                 Spacer(Modifier.width(8.dp))
                 PlayerSystemStatusIndicator()
             }
+            if (onCast != null) CastButton(onCast)
             if (onPictureInPicture != null) IconButton(onClick = onPictureInPicture,
                 modifier = Modifier.testTag("player_pip").semantics { contentDescription = "小窗播放" }) {
                 Icon(AppIcons.PictureInPicture, null, tint = Color.White, modifier = Modifier.size(23.dp))

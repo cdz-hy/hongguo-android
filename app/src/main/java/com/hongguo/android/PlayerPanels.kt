@@ -54,6 +54,9 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
 internal val PlayerPanelColor = Color(0xFF211E1B)
+internal val PlayerOverlayColor = Color(0xDB131317)
+internal val PlayerOverlayAccent = Color(0xFFFF976B)
+internal val PlayerOverlayRadius = 21.dp
 
 /**
  * Full screen: 选集 and 收藏 slide in from the right edge over half the picture, and the drama's details from the

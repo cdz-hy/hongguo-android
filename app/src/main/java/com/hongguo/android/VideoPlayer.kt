@@ -158,6 +158,8 @@ internal class ImmersivePlaybackHandoff {
 
     private var route: Route? = null
     private var offer: ImmersivePlaybackMedia? = null
+    var hostBoundsInRoot by mutableStateOf(Rect.Zero)
+        internal set
     private var returned: ImmersivePlaybackMedia? = null
     private var closeActivePlayer: ((Boolean) -> ImmersivePlaybackMedia?)? = null
     var surfacePlayer: ExoPlayer? by mutableStateOf(null)
@@ -971,6 +973,7 @@ internal fun ImmersiveVideoHost(handoff: ImmersivePlaybackHandoff, content: @Com
     }
     Box(Modifier.fillMaxSize().clipToBounds().onGloballyPositioned {
         origin = it.positionInRoot()
+        handoff.hostBoundsInRoot = Rect(origin, it.size.toSize())
     },
         contentAlignment = Alignment.TopStart) {
         val viewport = handoff.surfaceViewport
