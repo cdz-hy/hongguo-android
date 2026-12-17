@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
+import android.view.Surface
 import android.view.SurfaceView
 import android.view.View
 import androidx.compose.foundation.Canvas
@@ -340,6 +341,27 @@ private suspend fun copyVideoFrame(surface: SurfaceView): Bitmap? {
             }, mainHandler)
         } catch (_: IllegalArgumentException) {
             // The platform can destroy the Surface between the validity check and the request.
+            bitmap.recycle()
+            continuation.resume(null)
+        }
+    }
+}
+
+internal suspend fun copyVideoFrame(surface: Surface, width: Int, height: Int, maxEdge: Int = 640): Bitmap? {
+    if (width <= 0 || height <= 0) return null
+    val scale = minOf(1f, maxEdge.toFloat() / maxOf(width, height))
+    val bitmap = Bitmap.createBitmap((width * scale).roundToInt().coerceAtLeast(1),
+        (height * scale).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+    return suspendCancellableCoroutine { continuation ->
+        try {
+            PixelCopy.request(surface, bitmap, { result ->
+                if (result == PixelCopy.SUCCESS && continuation.isActive) continuation.resume(bitmap)
+                else {
+                    bitmap.recycle()
+                    if (continuation.isActive) continuation.resume(null)
+                }
+            }, mainHandler)
+        } catch (_: IllegalArgumentException) {
             bitmap.recycle()
             continuation.resume(null)
         }

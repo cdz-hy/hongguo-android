@@ -77,7 +77,7 @@ class SeasonChooserTest {
         compose.runOnIdle { assertEquals(season(1), played); state = screen(2, listOf(season(1))) }
         compose.onNodeWithTag("season_2").assertIsSelected()
         compose.onNodeWithTag("season_8").assertDoesNotExist()
-        compose.runOnIdle { state = state.copy(offlinePlayback = true) }
+        compose.runOnIdle { state = state.copy(video = PreparedVideo("offline-episode", "", isOffline = true)) }
         compose.onNodeWithTag("season_selector").assertDoesNotExist()
         compose.runOnIdle { state = screen(2, listOf(season(1).copy(season = "同IP", seasonNumber = 0))) }
         compose.onNodeWithTag("season_selector").assertDoesNotExist()
