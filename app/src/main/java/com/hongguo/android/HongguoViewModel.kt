@@ -82,8 +82,11 @@ internal enum class EpisodeWatchState {
 enum class AppTab {
     HOME, CATEGORY, SEARCH, FAVORITES, MINE, HISTORY, ACCOUNT, SETTINGS, THEME_STYLE,
     PLAYBACK_SETTINGS, ACCOUNT_SETTINGS, STORAGE_SETTINGS, DOWNLOADS, OFFLINE_CACHE, DOWNLOAD_SETTINGS,
-    ABOUT, RANK, PLAY_HISTORY, LOCAL_FAVORITES, NEW_DRAMA_CALENDAR, WATCH_STATS, OVERVIEW, FOLLOWING,
+    ABOUT, RANK, PLAY_HISTORY, LOCAL_FAVORITES, NEW_DRAMA_CALENDAR, WATCH_STATS, OVERVIEW, FOLLOWING, RESERVATIONS,
 }
+
+internal val AppTab.isMyLibrary: Boolean
+    get() = this == AppTab.PLAY_HISTORY || this == AppTab.LOCAL_FAVORITES || this == AppTab.RESERVATIONS
 
 data class FeedState(
     val items: List<DramaCard> = emptyList(),
@@ -440,6 +443,11 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         mutableState.update { it.copy(accountPageVisit = it.accountPageVisit + 1) }
         selectTab(AppTab.ACCOUNT)
     }
+    fun openReservations() {
+        if (state.value.playerOpen) closePlayer()
+        if (state.value.selectedCard != null) closeDetail()
+        selectTab(AppTab.RESERVATIONS)
+    }
     /** 播放历史 is a page of where it was opened from, so back returns there; it is not the 追剧 tab. */
     fun openPlayHistory() = selectTab(AppTab.PLAY_HISTORY)
     fun openWatchStats() = selectTab(AppTab.WATCH_STATS)
@@ -617,9 +625,10 @@ class HongguoViewModel internal constructor(application: Application, castTransp
             }
         }
         if (rememberOrigin && tab == AppTab.ABOUT && state.value.tab != AppTab.ABOUT) aboutOrigin = state.value.tab
-        if (rememberOrigin && tab in setOf(AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES) && state.value.tab !in setOf(AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES)) {
+        if (rememberOrigin && tab in setOf(AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES, AppTab.RESERVATIONS) &&
+            state.value.tab !in setOf(AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES, AppTab.RESERVATIONS)) {
             val current = state.value.tab
-            val cycles = current == AppTab.ACCOUNT && accountOrigin in setOf(AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES)
+            val cycles = current == AppTab.ACCOUNT && accountOrigin in setOf(AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES, AppTab.RESERVATIONS)
             if (!cycles) myLibraryOrigin = current
         }
         if (rememberOrigin && tab.isLibrary && !state.value.tab.isLibrary && state.value.tab != AppTab.ACCOUNT) libraryOrigin = state.value.tab
