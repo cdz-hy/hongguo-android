@@ -303,6 +303,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     private var channelOwner: String? = null
     private val loadedRecommendationOwners = mutableSetOf<String>()
     private var relatedJob: Job? = null
+    private var seasonJob: Job? = null
     private var categoryJob: Job? = null
     private var filtersJob: Job? = null
     private var pendingLibrary: LibraryEntry? = null
@@ -1233,6 +1234,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     }
 
     private fun triggerSleepTimerPause(notice: String) {
+        seasonJob?.cancel()
         if (casting) cast.pauseForTimer()
         sleepTimerJob?.cancel()
         sleepTimerJob = null
@@ -1629,6 +1631,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         positionOverrideMs: Long? = null,
         fromImmersiveFeed: Boolean = false,
         immersiveMedia: ImmersivePlaybackMedia? = null,
+        returnsToDetail: Boolean = false,
     ) {
         val historyOwner = accounts.state.value.profile?.id
         detailHistoryOwner = historyOwner
@@ -1649,7 +1652,8 @@ class HongguoViewModel internal constructor(application: Application, castTransp
                 preparing = false, preparationStage = "", playbackError = null, episodePosition = selected,
                 playbackStatus = "", firstFrameRendered = false, resumePositionMs = position ?: 0,
                 resumePlayWhenReady = true, playerOpen = true, detailReturnsToPlayer = false,
-                playerReturnsToDetail = false, lastTransitionAutomatic = false, sessionPlaybackSpeed = null,
+                playerReturnsToDetail = returnsToDetail, lastTransitionAutomatic = false,
+                sessionPlaybackSpeed = null,
             )
         }
         follows.updateDetail(detail)
@@ -1666,23 +1670,75 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     /** Opens the drama and starts its last-watched (or first) episode as soon as the episode list arrives. */
     fun playDrama(card: DramaCard) = openDramaInternal(card, null, autoPlay = true, returnsToDetail = false)
 
+    /** A panel can briefly outlive the episode during automatic transitions. */
+    internal fun playSeason(currentId: String, work: RelatedWork) {
+        val current = state.value
+        val detail = current.detail ?: return
+        if (current.video?.isOffline == true || casting || detail.id != currentId || detailHistoryOwner != accounts.state.value.profile?.id) return
+        val target = RelatedWorks.seasonChoices(detail.id, detail.title, current.related)
+            .firstOrNull { it.work?.series?.id == work.series.id }?.work ?: return
+        if (target.upcoming) return
+        val card = target.toCard()
+        if (!current.playerOpen) {
+            openDramaInternal(card, null, autoPlay = true, returnsToDetail = true)
+            return
+        }
+
+        // Keep the current player (and its landscape orientation) until the target can be opened.
+        val owner = detailHistoryOwner
+        val version = detailVersion
+        fun stillSelected() = version == detailVersion && state.value.playerOpen && !casting &&
+            accounts.state.value.profile?.id == owner
+        seasonJob?.cancel()
+        seasonJob = viewModelScope.launch {
+            val next = try { repository.details(card) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                if (stillSelected()) showPlayerNotice(readableFailure(error, "打开第${target.seasonNumber}季"))
+                return@launch
+            }
+            if (!stillSelected()) return@launch
+            seasonJob = null
+            val watched = visibleHistoryFor(card.id, owner)
+            val checkpoint = watched?.let { historyResume(next.episodes, it) }
+            val selected = checkpoint?.episodePosition ?: savedEpisodeIndex(next, owner)
+            flushPendingPlaybackPosition()
+            state.value.video?.let { accounts.flushProgress(accountPlaybacks[it.requestId]?.owner) }
+            openPreparedDrama(card, next, selected, watched, positionOverrideMs = checkpoint?.positionMs,
+                returnsToDetail = current.playerReturnsToDetail)
+        }
+    }
+
+    private fun savedEpisodeIndex(detail: DramaDetail, owner: String?): Int {
+        val key = resumeKey(owner, detail.id)
+        val lastId = preferences.getString("$key.episode", null)
+        val lastIndex = preferences.getInt("$key.index", -1)
+        return detail.episodes.indexOfFirst { it.id == lastId }.takeIf { it >= 0 }
+            ?: detail.episodes.indexOfFirst { it.index == lastIndex }.takeIf { it >= 0 } ?: 0
+    }
+
     private fun loadRelatedWorks(seriesId: String, version: Int) {
         relatedJob?.cancel()
         relatedJob = viewModelScope.launch {
-            // Secondary content: a failure leaves the section out without affecting the drama itself.
-            val works = try { repository.related(seriesId) }
-                catch (error: CancellationException) { throw error }
-                catch (_: Exception) { return@launch }
-            if (version == detailVersion) mutableState.update { it.copy(related = works) }
-            // The related plan carries no release date; look up the few upcoming works one by one.
-            for (work in works.filter { it.upcoming }.take(3)) {
-                val text = try { repository.upcomingRelease(work) }
-                    catch (error: CancellationException) { throw error }
-                    catch (_: Exception) { "" }
-                if (text.isEmpty() || version != detailVersion) continue
-                mutableState.update { state -> state.copy(related = state.related.map {
-                    if (it.series.id == work.series.id) it.copy(releaseText = text) else it }) }
+            collectRelatedWorks(seriesId) { works ->
+                if (version == detailVersion) mutableState.update { it.copy(related = works) }
             }
+        }
+    }
+
+    /** A library picker owns its results independently of the playing drama. Dates can arrive later. */
+    internal suspend fun collectRelatedWorks(seriesId: String, update: (List<RelatedWork>) -> Unit) {
+        var works = try { repository.related(seriesId) }
+            catch (error: CancellationException) { throw error }
+            catch (_: Exception) { return }
+        update(works)
+        for (work in works.filter { it.upcoming }.take(3)) {
+            val text = try { repository.upcomingRelease(work) }
+                catch (error: CancellationException) { throw error }
+                catch (_: Exception) { continue }
+            if (text.isBlank()) continue
+            works = works.map { if (it.series.id == work.series.id) it.copy(releaseText = text) else it }
+            update(works)
         }
     }
 
@@ -1846,6 +1902,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         val episode = detail.episodes.getOrNull(position) ?: return
         val historyOwner = detailHistoryOwner
         if (historyOwner != accounts.state.value.profile?.id) return
+        if (!automatic) seasonJob?.cancel()
         val uploadOwner = accounts.ownerKey
         if (casting) {
             val remote = cast.state.value
@@ -1969,6 +2026,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
      * back on that page (or 继续播放) reopens the player where it was. Anything else that leaves the page releases it.
      */
     fun showDetailFromPlayer() {
+        seasonJob?.cancel()
         stopCasting()
         flushPendingPlaybackPosition()
         val current = state.value
@@ -1984,6 +2042,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     }
 
     fun closePlayer() {
+        seasonJob?.cancel()
         stopCasting()
         val current = state.value
         if (!current.playerOpen) return
@@ -2271,6 +2330,8 @@ class HongguoViewModel internal constructor(application: Application, castTransp
             triggerSleepTimerPause("本集已播完，定时关闭已暂停")
             return
         }
+        // A manual season choice takes priority over autoplay at the end of this episode.
+        if (seasonJob?.isActive == true) return
         val detail = current.detail ?: return
         val nextEpisode = detail.episodes.getOrNull(current.episodePosition + 1)
         if (nextEpisode != null) {
@@ -2397,6 +2458,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     }
 
     private fun cancelDetailAndMedia() {
+        seasonJob?.cancel()
         stopCasting()
         setSleepTimerOff(silent = true)
         playerCurrentlyPlaying = false

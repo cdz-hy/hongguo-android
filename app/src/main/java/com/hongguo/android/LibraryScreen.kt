@@ -98,7 +98,7 @@ internal fun CinemaChaseScreen(
         else -> false
     }
     var chooser by remember(state.historyOwnerId) { mutableStateOf<DramaCard?>(null) }
-    chooser?.let { card -> LibraryEpisodeSheet(card, state, model) { chooser = null } }
+    chooser?.let { card -> LibraryEpisodeSheet(card, state, model, accountModel) { chooser = null } }
 
     var managing by rememberSaveable(activeTab, state.historyOwnerId) { mutableStateOf(false) }
     var cacheSelecting by remember(activeTab) { mutableStateOf(false) }

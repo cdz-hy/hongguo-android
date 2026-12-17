@@ -3,10 +3,13 @@ package com.hongguo.tv
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
@@ -35,6 +38,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import com.hongguo.account.AccountViewModel
+import com.hongguo.account.protocol.RelatedWork
 import com.hongguo.android.*
 import com.hongguo.android.danmaku.DanmakuOverlay
 import com.hongguo.android.danmaku.DanmakuPrefs
@@ -99,7 +103,7 @@ private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account:
             RelatedWorksSection(state, model, account)
         }
     }
-    if (chooser && detail != null) EpisodeChooser(detail, state.episodePosition, { chooser = false }) { index -> chooser = false; model.playEpisode(index) }
+    if (chooser) TvEpisodeChooser(state, account, { chooser = false }, model::playEpisode, model::playSeason)
 }
 
 /** TV has no bottom sheet: offer one-press caching for the whole drama or the ten episodes after this one. */
@@ -167,9 +171,17 @@ private fun WatchDialog(title: String, onDismiss: () -> Unit, content: @Composab
 }
 
 @Composable
-private fun EpisodeChooser(detail: DramaDetail, selected: Int, dismiss: () -> Unit, select: (Int) -> Unit) {
+internal fun TvEpisodeChooser(
+    state: HongguoUiState,
+    account: AccountViewModel,
+    dismiss: () -> Unit,
+    select: (Int) -> Unit,
+    playSeason: (String, RelatedWork) -> Unit,
+) {
+    val detail = state.detail ?: return
     if (detail.episodes.isEmpty()) return
-    var page by rememberSaveable(detail.id) { mutableIntStateOf(selected.coerceAtLeast(0) / 20) }
+    val selected = state.episodePosition
+    var page by rememberSaveable(detail.id) { mutableIntStateOf(selected.coerceIn(detail.episodes.indices) / 20) }
     val start = page * 20
     val end = minOf(start + 20, detail.episodes.size)
     val focus = remember { FocusRequester() }
@@ -180,19 +192,25 @@ private fun EpisodeChooser(detail: DramaDetail, selected: Int, dismiss: () -> Un
             TvButton("下一组", { page++ }, enabled = end < detail.episodes.size)
         }
         val focusIndex = if (selected in start until end) selected else start
-        // All twenty buttons are composed before requesting initial focus, including the last row.
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Keep Up inside the episodes and seasons before moving to the page controls.
+        Column(Modifier.verticalScroll(rememberScrollState()).focusGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SeasonSelector(detail, state, account) { work ->
+                dismiss()
+                playSeason(detail.id, work)
+            }
             for (row in (start until end).chunked(5)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     row.forEach { index ->
                         val target = if (index == focusIndex) Modifier.focusRequester(focus) else Modifier
-                        TvButton("${detail.episodes[index].index}", { select(index) }, Modifier.weight(1f).then(target).testTag("tv_episode_${index + 1}"), selected = index == selected)
+                        TvButton("${detail.episodes[index].index}", { dismiss(); select(index) },
+                            Modifier.weight(1f).then(target).testTag("tv_episode_${index + 1}"),
+                            selected = index == selected)
                     }
                     repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
-        LaunchedEffect(page) { focus.requestFocus() }
+        LaunchedEffect(detail.id, page) { focus.requestFocus() }
     }
 }
 
@@ -285,6 +303,10 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
         }
         if (!chrome) Box(Modifier.fillMaxSize().focusRequester(picture).focusable())
         if (loadingAllowed && (state.preparing || (playback.isBuffering && playback.playWhenReady))) CircularProgressIndicator(Modifier.align(Alignment.Center))
+        state.playerNotice?.let { notice ->
+            Text(notice, Modifier.align(Alignment.Center).background(panelColor, RoundedCornerShape(12.dp)).padding(16.dp),
+                color = Color.White, fontSize = 15.sp)
+        }
         if (chrome) {
             Column(Modifier.align(Alignment.TopStart).fillMaxWidth().background(Color.Black.copy(alpha = .78f)).padding(horizontal = 30.dp, vertical = 14.dp)) {
                 Text(detail.title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -308,7 +330,7 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
                     TvButton("−10 秒", { seek(-10000) }, enabled = playback.durationMs > 0)
                     TvButton("+10 秒", { seek(10000) }, enabled = playback.durationMs > 0)
                     TvButton("下一集", model::nextEpisode, enabled = state.episodePosition < detail.episodes.lastIndex)
-                    TvButton("选集", { openPanel("选集") }, focusedAction("选集"))
+                    TvButton("选集", { openPanel("选集") }, focusedAction("选集").testTag("tv_player_episodes"))
                     TvButton(qualityLabel(state.playbackQuality), { openPanel("画质") }, focusedAction("画质"))
                     TvButton(speedLabel(state.playbackSpeed), { openPanel("倍速") }, focusedAction("倍速"))
                     val favorited = state.selectedCard?.let { card -> state.chaseFavorites.any { it.entry.card.id == card.id } } == true
@@ -319,7 +341,7 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
         }
     }
     when (panel) {
-        "选集" -> EpisodeChooser(detail, state.episodePosition, { panel = "" }) { index -> panel = ""; model.playEpisode(index) }
+        "选集" -> TvEpisodeChooser(state, account, { panel = "" }, model::playEpisode, model::playSeason)
         "画质" -> WatchDialog(panel, { panel = "" }) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 tvQualities.forEach { quality ->
