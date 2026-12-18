@@ -49,4 +49,13 @@ class SignerV5Test {
             assertNotEquals(signer.medusa(request.url, body, ts, first + ("device_id" to "789")), request.headers["x-medusa"])
         }
     }
+
+    @Test fun medusaV5UsesCleanZeroDeviceFlags() {
+        val flags = V5Constants.cleanDeviceFlags
+        assertEquals(8, flags.size)
+        assertArrayEquals(ByteArray(8), flags)
+        // Each read must return an isolated zero buffer so callers cannot mutate shared constants.
+        flags[0] = 0x44
+        assertArrayEquals(ByteArray(8), V5Constants.cleanDeviceFlags)
+    }
 }
