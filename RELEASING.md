@@ -3,7 +3,7 @@
 ## 当前发布约定
 
 - GitHub 仓库：[cdz-hy/hongguo-android](https://github.com/cdz-hy/hongguo-android)（基于原项目 [OOIUa/hongguo-android](https://github.com/OOIUa/hongguo-android) 优化派生）。
-- 当前源码版本为 `0.10.1`，`versionCode=59`，应用显示名称为「红果轻享版」。
+- 当前源码版本为 `0.10.2`，`versionCode=60`，应用显示名称为「红果轻享版」。
 - 应用 ID：`com.hongguo.android`；当前最低系统为 API 26（Android 8.0+）。
 - Gradle 构建会按版本输出规范文件名：`hongguo-lite-v<版本>-debug.apk`、`hongguo-lite-v<版本>-release.apk`（未配置签名时带 `-unsigned` 后缀）。
 - **单文件极简在线更新机制（v0.10.1+）**：
@@ -36,21 +36,21 @@
 
 APK 输出位置：
 
-- Debug：`app/build/outputs/apk/debug/hongguo-lite-v0.10.1-debug.apk`
-- Release：`app/build/outputs/apk/release/hongguo-lite-v0.10.1-release.apk`（若未签名则为 `-release-unsigned.apk`）
+- Debug：`app/build/outputs/apk/debug/hongguo-lite-v0.10.2-debug.apk`
+- Release：`app/build/outputs/apk/release/hongguo-lite-v0.10.2-release.apk`（若未签名则为 `-release-unsigned.apk`）
 
 ## 校验并输出规范发布 APK
 
 先提交全部源码和文档并确保 Git 工作区干净，再从仓库根目录执行：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/prepare-release.ps1 -Apk app/build/outputs/apk/release/hongguo-lite-v0.10.1-release.apk
+powershell -ExecutionPolicy Bypass -File scripts/prepare-release.ps1 -Apk app/build/outputs/apk/release/hongguo-lite-v0.10.2-release.apk
 ```
 
 如需同时生成兼容 `0.10.0` 旧版的更新清单，可追加 `-LegacyManifest` 并传入发布说明：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/prepare-release.ps1 -Apk app/build/outputs/apk/release/hongguo-lite-v0.10.1-release.apk -LegacyManifest -NotesFile dist/release-notes-v0.10.1.md
+powershell -ExecutionPolicy Bypass -File scripts/prepare-release.ps1 -Apk app/build/outputs/apk/release/hongguo-lite-v0.10.2-release.apk -LegacyManifest -NotesFile dist/release-notes-v0.10.2.md
 ```
 
 （省略 `-Apk` 时，脚本会依次自动查找已构建的签名 Release APK、`app/release/*.apk` 或 Debug APK。）

@@ -4,8 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val appVersionCodeValue = providers.gradleProperty("appVersionCode").orElse("59").get().toInt()
-val appVersionNameValue = providers.gradleProperty("appVersionName").orElse("0.10.1").get()
+val appVersionCodeValue = providers.gradleProperty("appVersionCode").orElse("60").get().toInt()
+val appVersionNameValue = providers.gradleProperty("appVersionName").orElse("0.10.2").get()
 
 android {
     namespace = "com.hongguo.android"

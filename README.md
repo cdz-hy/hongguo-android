@@ -19,7 +19,7 @@
 
 ## 下载与安装
 
-当前版本为 **v0.10.1**（versionCode 59），支持 Android **8.0 / API 26** 及以上（手机、平板与 Android TV / 电视盒子通用单包）。
+当前版本为 **v0.10.2**（versionCode 60），支持 Android **8.0 / API 26** 及以上（手机、平板与 Android TV / 电视盒子通用单包）。
 
 | 资源 | 链接 |
 | --- | --- |
@@ -127,9 +127,9 @@ Windows / PowerShell 构建调试包、单元测试与 Lint 检查：
 
 规范化输出文件名（含版本与构建类型）：
 
-- Debug APK：`app/build/outputs/apk/debug/hongguo-lite-v0.10.1-debug.apk`
-- Release APK：`app/build/outputs/apk/release/hongguo-lite-v0.10.1-release.apk`（未签名配置时为 `hongguo-lite-v0.10.1-release-unsigned.apk`）
-- 发布 APK 校验脚本：执行 `powershell -ExecutionPolicy Bypass -File scripts/prepare-release.ps1` 将校验签名指纹并输出单个规范文件 `dist/hongguo-lite-v0.10.1.apk`，详见 [发布指南](RELEASING.md)。
+- Debug APK：`app/build/outputs/apk/debug/hongguo-lite-v0.10.2-debug.apk`
+- Release APK：`app/build/outputs/apk/release/hongguo-lite-v0.10.2-release.apk`（未签名配置时为 `hongguo-lite-v0.10.2-release-unsigned.apk`）
+- 发布 APK 校验脚本：执行 `powershell -ExecutionPolicy Bypass -File scripts/prepare-release.ps1` 将校验签名指纹并输出单个规范文件 `dist/hongguo-lite-v0.10.2.apk`，详见 [发布指南](RELEASING.md)。
 
 ### 项目结构
 
