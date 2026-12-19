@@ -39,9 +39,9 @@
     <th align="center">内容卡片 · 首页</th>
   </tr>
   <tr>
-    <td><img src="docs/images/home.png" width="240" alt="暖白精修主题首页：今日推荐、继续观看与双列海报"></td>
-    <td><img src="docs/images/home-immersive.png" width="240" alt="沉浸暗场主题首页：全屏上下滑动试看，右侧追剧、选集与详情"></td>
-    <td><img src="docs/images/home-cards.png" width="240" alt="内容卡片主题首页：继续看、为你推荐榜单与猜你想看瀑布流"></td>
+    <td><img src="docs/images/home.jpg" width="240" alt="暖白精修主题首页：今日推荐、继续观看与双列海报"></td>
+    <td><img src="docs/images/home-immersive.jpg" width="240" alt="沉浸暗场主题首页：全屏上下滑动试看，右侧追剧、选集与详情"></td>
+    <td><img src="docs/images/home-cards.jpg" width="240" alt="内容卡片主题首页：继续看、为你推荐榜单与猜你想看瀑布流"></td>
   </tr>
   <tr>
     <th align="center">发现与筛选</th>
@@ -49,9 +49,9 @@
     <th align="center">我的</th>
   </tr>
   <tr>
-    <td><img src="docs/images/categories.png" width="240" alt="发现页面：短剧、漫剧、AI 剧、筛选条件与双列海报"></td>
-    <td><img src="docs/images/themes.png" width="240" alt="主题样式页面：三套主题与跟随系统、浅色、深色外观模式"></td>
-    <td><img src="docs/images/my.png" width="240" alt="我的页面：账号登录、本机收藏与看过、设置和检查更新"></td>
+    <td><img src="docs/images/categories.jpg" width="240" alt="发现页面：短剧、漫剧、AI 剧、筛选条件与双列海报"></td>
+    <td><img src="docs/images/themes.jpg" width="240" alt="主题样式页面：三套主题与跟随系统、浅色、深色外观模式"></td>
+    <td><img src="docs/images/my.jpg" width="240" alt="我的页面：账号登录、本机收藏与看过、设置和检查更新"></td>
   </tr>
 </table>
 
@@ -61,17 +61,18 @@
 
 | 功能 | 说明 |
 | --- | --- |
-| 首页与续看 | 本机最新观看记录一键续播；推荐（猜你喜欢，登录后按本人账号推荐）、热度、最新短剧与漫剧榜单；沉浸暗场上下滑动自动试看第 1 集 |
+| 首页与续看 | 本机最新观看记录一键续播；推荐、猜你喜欢（登录后按本人账号推荐）、真人剧与漫剧频道（刷新自动去重）；沉浸暗场上下滑动自动试看第 1 集 |
 | 发现与搜索 | 浏览短剧、漫剧、AI 剧与分类筛选；支持搜索建议词联想与搜索历史，优化联想词展示时不跳动列表 |
-| 上新日历与演员榜 | 查看真人短剧、漫剧和 AI 剧近 14 天上新及即将上线预约；支持剧星榜与星光榜，点击演员直达作品搜索 |
-| 竖屏与横屏播放 | 竖屏上下滑切集；横屏全屏支持顶部信息、右侧半屏选集、亮度与音量手势条、自定义手势与小窗画中画 |
+| 上新日历与演员榜 | 查看真人短剧、漫剧和 AI 剧近 14 天上新及即将上线预约；未登录也可在本机预约新剧并接收上线提醒；支持剧星榜与星光榜，点击演员直达作品搜索 |
+| 竖屏与横屏播放 | 竖屏上下滑切集，支持画面拉伸填充与原始比例模糊背景填充；横屏全屏支持顶部信息、右侧半屏选集与评论、简介底部「查看详情」、亮度与音量手势条、自定义手势与小窗画中画 |
+| DLNA 电视投屏 | 手机与平板播放器可直接搜索并投屏到同一局域网的 DLNA 电视或投影设备 |
 | 倍速与长按锁速 | 支持 `0.5×–3×` 八档倍速记忆；播放中长按画面临时 2×/高倍加速，**长按期间下滑即可锁定当前倍速，再次长按下滑解除**，同步更新底部倍速展示 |
 | 清屏与后台播放 | 双指外拉进入清屏播放；支持开启后台音频续播与通知栏/锁屏媒体控制，支持定时关闭 |
 | 弹幕与本集评论 | 支持官方弹幕与表情混排（开关、占比、字号、透明度、速度可调）及只读/登录发表剧评与分集评论 |
-| 个人红果账号 | 支持官网网页登录、扫码与手机验证码登录；支持读取云端收藏、历史与预约，以及可选的观看进度上报 |
+| 个人红果账号 | 支持官网网页登录、扫码与手机（含境外手机号）验证码登录；支持读取云端收藏、历史与预约、冷启动自动恢复会话、电视端观看进度同步，以及可选的观看进度上报 |
 | 离线批量缓存 | 支持详情页与播放器选集抽屉单集、区间及滑动多选缓存，支持清晰度选择与按实测片源估算体积；默认按剧名分文件夹保存至 `Download/hongguo/`，支持 `.nomedia` 隐藏相册开关、并发控制、保留空间保护与优先本地秒播 |
 | 精简应用内更新 | 直连本仓库 GitHub Releases API 检查正式版与可选 Beta 版更新，支持 ETag 缓存与冷启动节流；下载后校验大小、GitHub 原生 SHA-256、包名、版本防降级与签名再交由系统安装 |
-| 界面主题与 TV 端 | 暖白精修、沉浸暗场、内容卡片三套主题（支持深色跟随系统与经典/液态玻璃底栏），内置 Android TV 遥控器交互界面 |
+| 界面主题与 TV 端 | 暖白精修、沉浸暗场、内容卡片三套主题（支持深色跟随系统与经典/液态玻璃底栏），内置 Android TV 遥控器交互界面；选集支持切换剧季与预约待上线季 |
 
 本机收藏和观看历史各最多保存 **200 部**，两份列表独立管理；推荐在本机按匿名与不同账号分别保留最近 **540 部**已推荐作品用于去重。
 
@@ -156,12 +157,3 @@ scripts/prepare-release.ps1         # 发布 APK 签名校验与规范化输出�
    - 所有网络请求、媒体解析与本地缓存均在用户个人设备上完成，**仅供个人技术学习、研究与自用**，严禁用于任何商业盈利、恶意爬取或违法违规用途。
    - 请遵守所在地区法律法规及内容平台服务协议，尊重原作者、开源贡献者与影视版权方权益，支持正版内容。若权益方认为项目内容不妥，请随时联系处理。
 
-## Star History
-
-<a href="https://www.star-history.com/#cdz-hy/hongguo-android&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=cdz-hy/hongguo-android&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=cdz-hy/hongguo-android&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=cdz-hy/hongguo-android&type=Date" />
-  </picture>
-</a>
